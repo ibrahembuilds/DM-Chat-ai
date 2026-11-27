@@ -1,26 +1,58 @@
 {
   "name": "dm-ai-chat",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
+    "launch": "node scripts/start.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "check": "tsc --noEmit && eslint . && vitest run",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.109",
+    "@ai-sdk/deepseek": "^3.0.90",
+    "@ai-sdk/openai": "^4.0.124",
+    "@ai-sdk/openai-compatible": "^3.0.95",
+    "@xyflow/react": "^13.0.3",
+    "ai": "^7.0.182",
+    "lucide-react": "^1.80.0",
     "next": "16.4.6",
+    "node-html-parser": "^9.0.7",
+    "nodemailer": "^10.6.1",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "simple-icons": "^16.38.1",
+    "unpdf": "^2.2.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
-    "@types/node": "^20",
+    "@types/node": "^24.19.4",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "pdf-lib": "^1.17.1",
     "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^5.1.2",
+    "@types/nodemailer": "^8.0.2"
+  },
+  "description": "Open-source AI agents that answer, qualify and sell in your DMs. Bring your own OpenAI, Anthropic, OpenRouter or DeepSeek key.",
+  "license": "MIT",
+  "keywords": [
+    "ai-agents",
+    "dm-automation",
+    "chatbot",
+    "customer-support",
+    "sales",
+    "nextjs",
+    "ai-sdk"
+  ],
+  "engines": {
+    "node": ">=20.9"
   }
 }

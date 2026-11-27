@@ -1,26 +1,173 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/*
+ * Design tokens. The UI is intentionally neutral: black, white and greys.
+ * Color is reserved for meaning: each agent's color, lead stages and "needs you".
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg: #ffffff;
+  --panel: #fafafa;
+  --subtle: #f4f4f5;
+  --hover: #f0f0f1;
+  --line: #ebebec;
+  --line-strong: #d9d9dc;
+  --text: #0a0a0a;
+  --muted: #6e6e76;
+  --faint: #a1a1a8;
+  --primary: #0a0a0a;
+  --primary-text: #ffffff;
+  --accent: #0d9488;
+  --danger: #e5484d;
+  --danger-soft: #fdecec;
+  --warn: #c27c0e;
+  --success: #18794e;
+  --ok: #1f9d55;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.04);
+  /* Chart series (validated for color-blind separation and 3:1 contrast on --bg) */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+}
+
+:root[data-theme="dark"] {
+  --bg: #0a0a0a;
+  --panel: #0f0f10;
+  --subtle: #18181b;
+  --hover: #1c1c1f;
+  --line: #222225;
+  --line-strong: #303034;
+  --text: #ededed;
+  --muted: #a1a1aa;
+  --faint: #6b6b73;
+  --primary: #ededed;
+  --primary-text: #0a0a0a;
+  --accent: #2dd4bf;
+  --danger: #ff6369;
+  --danger-soft: #2a1314;
+  --warn: #f0b24a;
+  --success: #3dd68c;
+  --ok: #4cc38a;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.3);
+  --series-1: #3987e5;
+  --series-2: #d95926;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-primary: var(--primary);
+  --color-primary-text: var(--primary-text);
+  --color-accent: var(--accent);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-success: var(--success);
+  --color-ok: var(--ok);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --shadow-soft: var(--shadow);
+  --font-sans: var(--font-geist);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "ss01", "cv11";
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Thin, quiet scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.rise {
+  animation: rise 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rise {
+    animation: none;
+  }
+}
+
+/* ---------- Automation canvas (React Flow) themed with our tokens ---------- */
+.react-flow {
+  --xy-background-color: var(--panel);
+  --xy-background-pattern-color: var(--line-strong);
+  --xy-edge-stroke: var(--line-strong);
+  --xy-edge-stroke-selected: var(--text);
+  --xy-edge-stroke-width: 2;
+  --xy-connectionline-stroke: var(--accent);
+  --xy-connectionline-stroke-width: 2;
+  --xy-handle-background-color: var(--bg);
+  --xy-handle-border-color: var(--line-strong);
+  --xy-controls-button-background-color: var(--bg);
+  --xy-controls-button-background-color-hover: var(--hover);
+  --xy-controls-button-color: var(--text);
+  --xy-controls-button-color-hover: var(--text);
+  --xy-controls-button-border-color: var(--line);
+  --xy-controls-box-shadow: var(--shadow);
+  --xy-minimap-background-color: var(--bg);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--panel) 70%, transparent);
+  --xy-minimap-node-background-color: var(--line-strong);
+  --xy-selection-background-color: color-mix(in srgb, var(--accent) 8%, transparent);
+  --xy-selection-border: 1px dashed var(--accent);
+  --xy-attribution-background-color: transparent;
+}
+.react-flow__handle {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+  transition: transform 120ms, background 120ms, border-color 120ms;
+}
+.react-flow__handle:hover,
+.react-flow__handle.connectingfrom,
+.react-flow__handle.valid {
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: translate(50%, -50%) scale(1.25);
+}
+.react-flow__handle-left:hover {
+  transform: translate(-50%, -50%) scale(1.25);
+}
+.react-flow__edge.selected .react-flow__edge-path,
+.react-flow__edge:hover .react-flow__edge-path {
+  stroke: var(--text);
+}
+.react-flow__minimap {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
 }

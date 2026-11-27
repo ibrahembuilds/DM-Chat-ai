@@ -1,0 +1,10 @@
+node_modules
+.next
+.data
+.superpowers
+tests
+*.log
+.env
+.env.local
+.dashboard
+docs/screenshots

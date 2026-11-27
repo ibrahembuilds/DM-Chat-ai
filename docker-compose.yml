@@ -1,0 +1,17 @@
+# Start (see README → Put it online):
+#   cp .env.example .env        then set DMAICHAT_PASSWORD and DMAICHAT_URL
+#   mkdir -p .data && sudo chown 1000:1000 .data    (the app runs as user 1000, not root)
+#   docker compose up -d
+services:
+  dm-ai-chat:
+    build: .
+    ports:
+      # Only this server can reach it; put Caddy or nginx in front for https (README).
+      - "127.0.0.1:3000:3000"
+    environment:
+      DMAICHAT_PASSWORD: ${DMAICHAT_PASSWORD:?Set DMAICHAT_PASSWORD in .env (at least 8 characters)}
+      DMAICHAT_URL: ${DMAICHAT_URL:-}
+      DMAICHAT_NO_SAMPLES: ${DMAICHAT_NO_SAMPLES:-1}
+    volumes:
+      - ./.data:/app/.data
+    restart: unless-stopped
