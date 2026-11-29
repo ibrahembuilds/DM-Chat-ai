@@ -5,8 +5,8 @@ Thanks for helping make DM AI CHAT better! Small, focused pull requests are the 
 ## Get started
 
 ```bash
-git clone <your fork>
-cd dm-ai-chat
+git clone https://github.com/<your-username>/DM-Chat-ai.git
+cd DM-Chat-ai
 npm install
 npm run dev
 ```

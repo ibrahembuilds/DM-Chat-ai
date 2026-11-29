@@ -1,5 +1,8 @@
 # DM AI CHAT
 
+[![CI](https://github.com/ibrahembuilds/DM-Chat-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/ibrahembuilds/DM-Chat-ai/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-teal.svg)](LICENSE)
+
 **Open-source AI agents that answer, qualify and sell in your DMs.**
 Bring your own AI key: OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible server (Ollama, Groq, LM Studio).
 
@@ -12,6 +15,8 @@ Bring your own AI key: OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-co
 
 Run as many agents as you like. Each one has its own name, color, model, instructions and knowledge.
 Pick which agent answers first on each channel, or let an automation hand the chat to a specific agent.
+
+![A customer DMs a question, the agent answers, and the chat lands in the Inbox](docs/demo.gif)
 
 ![Inbox](docs/screenshots/inbox.png)
 ![Automation canvas](docs/screenshots/canvas.png)
@@ -41,10 +46,15 @@ Pick which agent answers first on each channel, or let an automation hand the ch
 
 ## Quick start
 
-You need **Node.js 20 or newer** ([download the LTS version](https://nodejs.org)). Nothing else: no database, no account, no AI key to try it.
+You need **Node.js 22.12 or newer** ([download the LTS version](https://nodejs.org)). Nothing else: no database, no account, no AI key to try it.
+
+**Mac / Linux, one command:**
+
+```bash
+git clone https://github.com/ibrahembuilds/DM-Chat-ai.git && cd DM-Chat-ai && ./start.sh
+```
 
 **Windows:** download this project, unzip it, and double-click **`start-windows.bat`**.
-**Mac / Linux:** download it, open a terminal in the folder, and run **`./start.sh`**.
 
 The first start takes a few minutes (it installs and prepares the app). Then your browser opens at http://localhost:3000.
 Next time it starts in seconds. Keep the window open while you use it.
@@ -80,7 +90,7 @@ DM AI CHAT is one small server plus a data folder. Run it on any Linux server (V
 **1. Start it**
 
 ```bash
-git clone <this repo> dm-ai-chat && cd dm-ai-chat
+git clone https://github.com/ibrahembuilds/DM-Chat-ai.git dm-ai-chat && cd dm-ai-chat
 cp .env.example .env            # set DMAICHAT_PASSWORD (8+ characters) and DMAICHAT_URL=https://chat.yourbusiness.com
 mkdir -p .data && sudo chown 1000:1000 .data   # the app runs as a normal user, not root
 docker compose up -d --build
@@ -129,7 +139,7 @@ To restore: `docker compose down`, copy the files from a backup folder back into
 
 - **Run one copy.** Data is one file on disk, and the login and chat rate limits live in memory. Two copies behind a load balancer would overwrite each other.
 - **Not for serverless hosting** (Vercel, Netlify, Lambda): they don't keep files between requests, so the data would disappear. Use a server, or swap `lib/store.ts` for a database (see AGENTS.md).
-- **Without Docker:** `npm ci && npm run build && npm start` with Node 20.9+, behind the same Caddy setup. Set `DMAICHAT_REQUIRE_PASSWORD=1` so it stays locked until a password is set, and run it with a process manager (systemd, pm2).
+- **Without Docker:** `npm ci && npm run build && npm start` with Node 22.12+, behind the same Caddy setup. Set `DMAICHAT_REQUIRE_PASSWORD=1` so it stays locked until a password is set, and run it with a process manager (systemd, pm2).
 
 ## How it works
 
@@ -197,7 +207,7 @@ That's fine for self-hosting a single business. For anything bigger, replace `li
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Run `npm run check` (typecheck, lint and tests) before opening a pull request.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [changelog](CHANGELOG.md). Run `npm run check` (typecheck, lint and tests) before opening a pull request.
 Run the tests alone with `npm test`.
 
 ## License

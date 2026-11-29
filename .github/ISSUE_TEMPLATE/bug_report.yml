@@ -1,0 +1,54 @@
+name: Bug report
+description: Something doesn't work the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Please **never paste API keys, passwords or customer chats** here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Automations
+        2. Add a Wait node
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: how-run
+    attributes:
+      label: How are you running it?
+      options:
+        - start-windows.bat / start.sh
+        - npm run dev
+        - npm run build && npm start
+        - Docker
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown at `/api/health`, or the commit you're on.
+      placeholder: "1.0.0"
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and Node.js version
+      placeholder: "Windows 11, Node 22.12"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error messages
+      description: From the terminal where the app runs, or the browser console. Remove anything private.
+      render: shell
