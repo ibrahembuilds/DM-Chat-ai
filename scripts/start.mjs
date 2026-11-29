@@ -17,10 +17,10 @@ const fail = (msg) => {
   process.exit(1);
 };
 
-// 1. Node.js 20.9 or newer (Next.js 16 needs it).
+// 1. Node.js 22.12 or newer (PDF import and the test runner need it; Node 20 is end-of-life).
 const [major, minor] = process.versions.node.split(".").map(Number);
-if (major < 20 || (major === 20 && minor < 9)) {
-  fail(`Node.js ${process.versions.node} is too old. Install version 20 or newer from https://nodejs.org, then run this again.`);
+if (major < 22 || (major === 22 && minor < 12)) {
+  fail(`Node.js ${process.versions.node} is too old. Install the LTS version (22 or newer) from https://nodejs.org, then run this again.`);
 }
 
 const next = path.join(root, "node_modules", "next", "dist", "bin", "next");
