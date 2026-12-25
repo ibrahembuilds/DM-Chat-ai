@@ -2,6 +2,15 @@
 
 GitHub activity for [ibrahembuilds/DM-Chat-ai](https://github.com/ibrahembuilds/DM-Chat-ai). Daily check at 20:00 Malaysia time (UTC+8).
 
+## 2026-12-25 — 20:00 MYT
+
+Reporting window from Dec 24 at 20:00 to Dec 25 at 20:00 MYT.
+
+- **Commits on `main`** — 0 non-report commits. No code changes landed during the window. [One report-only commit](https://github.com/ibrahembuilds/DM-Chat-ai/commit/d364d63d35a922e6b932bb38e46ed98da49cc8ad) was excluded.
+- **Latest non-report commit** — Nov 30, 2026. Updated the Vitest configuration to load as an ES module. [Commit `16c08f2`](https://github.com/ibrahembuilds/DM-Chat-ai/commit/16c08f28302dfe1d0f492eb41b643ce0a336aa83) · [PR #5](https://github.com/ibrahembuilds/DM-Chat-ai/pull/5)
+- **Issues and pull requests** — 0 open issues and 0 open pull requests. No updates or merges during the window. [Issues](https://github.com/ibrahembuilds/DM-Chat-ai/issues) · [Pull requests](https://github.com/ibrahembuilds/DM-Chat-ai/pulls)
+- **CI** — GitHub Actions passed typechecking, linting, tests, and the build for the latest non-report commit. [CI run](https://github.com/ibrahembuilds/DM-Chat-ai/actions/runs/46334680415)
+
 ## 2026-12-24 — 20:00 MYT
 
 Reporting window from Dec 23 at 20:00 to Dec 24 at 20:00 MYT.
