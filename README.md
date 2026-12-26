@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-teal.svg)](LICENSE)
 
 **Open-source AI agents that answer, qualify and sell in your DMs.**
-Bring your own AI key: OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible server (Ollama, Groq, LM Studio).
+Bring your own AI key: OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible server (Ollama, Groq, LM Studio). Or plug in [an agent you built yourself](#connect-an-agent-you-built-yourself).
 
 | | |
 |---|---|
@@ -23,6 +23,8 @@ Pick which agent answers first on each channel, or let an automation hand the ch
 
 ## Features
 
+- **Instagram, Messenger and WhatsApp**: connect them in Channels with a guided setup. DMs, comments, story replies and button taps go to your agents and automations, and replies go back out.
+- **Your AI, checked**: paste a key and see right away if it works and which models it can use. n8n, Make or your own code can answer too.
 - **Inbox** for every channel, with a lead panel: agent, stage (New → Qualified → Call booked → Won), and notes the agent keeps.
 - **Agents** with Setup, Model, Test and **Improve** tabs. The AI coach reads recent chats and suggests exact edits you apply in one click.
 - **Automation canvas** (like n8n): drag nodes, connect them, and branch. Nodes: Send message, Ask & save, **Choice** (buttons, one path each), **If / else**, **Wait / follow up**, Add tag, Set stage, **Send to app** (Google Sheets, Zapier, Make, CRM), Agent takes over, Send to me.
@@ -33,13 +35,14 @@ Pick which agent answers first on each channel, or let an automation hand the ch
 - **Email inbox**: customer emails to your Gmail show up in the Inbox next to DMs; your agents (or you) reply by email in the same thread.
 - **Automations you can shape**: choose which chats each trigger listens on (e.g. only WhatsApp), remove a connection with its ×, undo a deleted step, duplicate or delete automations from the list.
 - **Google steps in automations**: Send email (Gmail), Offer booking (calendar times as buttons, books the call), Add to Sheet (a Google Sheet the app creates for you) and Calendar event (a reminder for you). Placeholders like `{name}` and `{goal}` fill in the contact's details. Test runs never send anything.
+- **Automation templates** to start from (comment to get the link, and more). The editor lists what still needs fixing before you switch one on.
 - **Booking in the DM**: setters check your Google Calendar, offer free times as buttons, and book the call with a Google Meet link. Customers get a confirmation and reminders from your own Gmail, with links to move or cancel. A public booking page and a Bookings screen come with it. Works on a sample calendar until you connect Google.
 - **Replies in the customer's language**, automatically.
-- **Build with AI**: describe an automation in plain words (*"When someone comments LINK, send the shop link, ask for their email, tag them lead, then Leo takes over"*) and save the result in one click.
-- **Live test panel** next to every automation: chat as a customer and watch each step run. Nothing is saved.
+- **Build with AI**: describe an automation in plain words (*"When someone comments LINK, send the shop link, ask for their email, tag them lead, then Leo takes over"*), test the result, then switch it on.
+- **Live test panel** next to every automation: chat as a customer and watch each step light up on the canvas. Nothing is saved.
 - **Contacts**: everyone who messages you is saved automatically, with emails, phones, tags and custom fields collected by automations and agents. Search, edit, and export to CSV.
 - **Handoff**: agents call a `handoff_to_human` tool when unsure, and the chat lands in **Needs you**.
-- **Website chat** with one `<script>` tag. Instagram, Messenger and WhatsApp plug into the same engine (see below).
+- **Website chat** with one `<script>` tag.
 - **Test console** to play the customer before going live.
 - **Demo mode** works with no key at all.
 - Light and dark mode, works on phones.
@@ -62,9 +65,9 @@ Next time it starts in seconds. Keep the window open while you use it.
 **Then follow "Get started"** at the top of the sidebar. It ticks itself off as you go:
 
 1. **Tell your agents about your business** (Settings → Business info).
-2. **Connect your AI** (optional): Settings → AI providers → paste an OpenAI, Anthropic, OpenRouter or DeepSeek key. Without one, agents run in demo mode.
+2. **Connect your AI**: Settings → Your AI → paste an OpenAI, Anthropic, OpenRouter or DeepSeek key, and choose which agents use it. Until then, agents answer with simple demo replies.
 3. **Send a test message** in Channels → Test console, and watch your agent reply.
-4. **Add the chat to your website** with one line of code (Channels).
+4. **Go live where your customers write**: your website, Instagram, Messenger or WhatsApp (Channels).
 5. Optional: teach agents from your website or PDFs (Knowledge), and connect Google for booking and email.
 
 When you're ready for real customers, **Get started → Remove sample chats** clears the demo chats (a backup is saved first).
@@ -81,7 +84,7 @@ Your data (chats, contacts, settings, keys) is saved in the `.data` folder. A co
 
 ### Before you put it online
 
-Set a password in **Settings → Security** (or the `DMAICHAT_PASSWORD` environment variable). Without one, anyone who can open the app can read your chats and change your settings. Customers' pages (website chat, booking page, unsubscribe and email links) never ask for it. Forgot the password? Delete `.data/auth.json` on the server.
+Set a password in **Settings → Security** (or the `DMAICHAT_PASSWORD` environment variable). Without one, anyone who can open the app can read your chats and change your settings. Customers' pages (website chat, booking page, unsubscribe and email links) and Meta's webhooks never ask for it. Forgot the password? Delete `.data/auth.json` on the server.
 
 ## Put it online
 
@@ -164,9 +167,85 @@ can find their way around quickly.
 
 ## Channels
 
-The website chat works out of the box. Instagram, Messenger and WhatsApp need a Meta developer app and webhooks:
-receive the platform's webhook, call `handleIncoming()` from `lib/engine.ts`, and send the new replies back through
-the platform's API. See *Connect a real channel* in AGENTS.md. Contributions welcome!
+| | What you need |
+|---|---|
+| **Website** | Nothing. Copy one line of code from **Channels** to your site. |
+| **Email** | Gmail, connected in Settings (see [below](#booking-with-google-calendar-and-gmail)). |
+| **Instagram** | A professional account (Business or Creator) and a Meta app. |
+| **Messenger** | A Facebook Page and a Meta app. |
+| **WhatsApp** | A Meta app with a WhatsApp number (Meta gives you a test number). |
+
+![Channels](docs/screenshots/channels.png)
+
+### Connect Instagram, Messenger or WhatsApp
+
+Meta sends messages only to a public https address, so [put the app online](#put-it-online) first.
+Then open **Channels → Connect** and follow the four steps on screen:
+
+1. **Paste the keys** from your app at [developers.facebook.com/apps](https://developers.facebook.com/apps). They're checked with Meta right away, and you see which account they belong to.
+2. **Tell Meta where to send messages**: copy the callback URL and verify token into your Meta app, and tick the events the screen lists.
+3. **Send a test message.** The channel says **Live** only after a real message has arrived.
+4. **Open it to all customers.** Until you do this, only people with a role on your Meta app can reach your agents. Instagram and Messenger need Meta's App Review (Advanced Access) and a published app. WhatsApp needs your own number and a published app.
+
+Rules Meta sets, which the app follows for you:
+
+- **24 hours.** You can answer someone for 24 hours after their last message. The Inbox shows when that time is up. After it, WhatsApp only allows approved templates, which this app doesn't send.
+- **Comments.** One private reply per comment, within 7 days. The next message has to wait until the person answers, so the "Comment to get the link" template asks first and sends the link when they reply.
+- **Buttons.** Instagram and Messenger show up to 13. WhatsApp shows 3 as buttons and up to 10 as a list. Longer lists are sent as text.
+- **Tokens.** Instagram tokens last 60 days and are renewed for you while the app runs. WhatsApp and Messenger tokens can't be renewed from here: if yours has an end date, paste a new one before then.
+- **Tell people it's automated.** Meta asks for this, and some places (California, Germany) require it by law.
+
+An agent with no AI connected never answers here: demo replies are only for trying the app, so those chats go to **Needs you**.
+Comments and story mentions only get an answer if one of your automations listens for them.
+
+If a message can't be delivered, the Inbox says why, with a **Try again** button.
+Answer from the Instagram or Messenger app yourself and the agent steps back in that chat.
+
+## Connect an agent you built yourself
+
+Already have an agent in n8n, Make or your own code? In **Settings → Your AI**, pick **My own agent**, paste its URL, and choose
+which agents it answers for. The Inbox, automations, handoff and every channel keep working; your agent writes the replies.
+
+For each customer message, the app sends a `POST` with JSON. If you set a secret, it comes along as `Authorization: Bearer <secret>`.
+
+```json
+{
+  "event": "dm_ai_chat.message",
+  "mode": "reply",
+  "test": false,
+  "agent": { "id": "…", "name": "Ava", "role": "support", "goal": "…", "instructions": "…", "tone": "friendly", "knowledge": "…", "link": "…" },
+  "business": { "name": "…", "info": "…" },
+  "conversation": { "id": "…", "channel": "instagram", "customer": "maya.fit", "stage": "new", "notes": "" },
+  "contact": { "name": "Maya", "email": "", "phone": "", "tags": [], "fields": {} },
+  "message": "Do you ship to Spain?",
+  "messages": [{ "role": "user", "content": "Do you ship to Spain?", "at": "2026-01-31T09:00:00.000Z" }]
+}
+```
+
+- `messages` holds the last 40 messages of the chat. Use `conversation.id` as the memory key if your agent keeps its own.
+- `test` is `true` in test panels. Don't book, charge or save anything then.
+- `mode` is `draft` when you click **Draft with …** in the Inbox: the text goes into your reply box, not to the customer.
+
+Answer within 60 seconds with JSON. Only `reply` is needed:
+
+```json
+{
+  "reply": "Yes, 3 to 5 days to Spain. Want the link?",
+  "buttons": ["Yes please", "Not now"],
+  "handoff": false,
+  "stage": "qualified",
+  "note": "Lives in Spain",
+  "contact": { "name": "Maya", "email": "maya@example.com" }
+}
+```
+
+`"handoff": true` moves the chat to **Needs you** (add `handoffReason` to say why). `stage` is one of `new`, `qualified`, `booked`, `won`, `lost`.
+Plain text works too, and so do `text`, `output`, `message` or `answer` in place of `reply`, alone or in a list.
+
+- **n8n**: start with a **Webhook** node (method POST) and set *Respond* to **When Last Node Finishes**. An AI Agent node at the end already answers with `output`. Use the production URL and switch the workflow on.
+- **Make**: start with a **Custom webhook** and end with a **Webhook response** module.
+
+If your agent fails or takes too long, the customer never sees an error: the chat goes to **Needs you** with the reason.
 
 ## Speed
 
@@ -192,12 +271,12 @@ On a real domain, set **This app's web address** in Settings → Booking so link
 ## Follow-ups (Wait nodes)
 
 `npm start` runs a small scheduler (`instrumentation.ts` → `lib/scheduler.ts`) that continues waiting
-automations every 15 seconds, sends booking and campaign emails, reads the email inbox and makes the daily backup.
+automations every 15 seconds, sends booking and campaign emails, reads the email inbox, renews the Instagram token and makes the daily backup.
 `GET /api/cron` runs the same work on demand, if you'd rather trigger it from an outside timer.
 
 ## Data and privacy
 
-Everything is stored in `.data/db.json` on your server, including API keys (they're never sent to the browser).
+Everything is stored in `.data/db.json` on your server, including API keys and channel tokens (they're never sent to the browser).
 The knowledge library lives next to it in `.data/knowledge.json`. The crawler only fetches public addresses,
 respects `robots.txt`, stays on your site, and waits between pages.
 That's fine for self-hosting a single business. For anything bigger, replace `lib/store.ts` with a real database.

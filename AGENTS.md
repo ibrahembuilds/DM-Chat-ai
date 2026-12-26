@@ -26,7 +26,7 @@ AI keys (OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible serve
 |---|---|
 | `lib/types.ts` | **Start here.** Every data shape: Agent, Provider, Contact, Conversation, Automation + Step, Settings |
 | `lib/engine.ts` | What happens when a customer sends a message: runs automation steps, waits for "Ask & save" answers, then the agent, then handoff. Returns a step-by-step trace |
-| `lib/flows.ts` | Automation node types: names, colors, output paths (`outputsOf`), defaults, auto-layout |
+| `lib/flows.ts` | Automation node types: names, colors, output paths (`outputsOf`), defaults, auto-layout, and `problemsOf()`: what to fix before it can work |
 | `lib/scheduler.ts` + `instrumentation.ts` | Every 15 s: continues automations paused on a Wait node and sends due booking emails (`/api/cron` for serverless) |
 | `lib/http.ts` | `cachedJson()`: ETag + 304 for GET routes. `readJson()` + `invalidJson()`: read request bodies without crashing on bad JSON. Use them in every route |
 | `lib/setup.ts` + `app/(app)/start` | The "Get started" checklist (worked out from the data) and "Start fresh" (clears chats after a backup) |
@@ -34,11 +34,22 @@ AI keys (OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible serve
 | `lib/auth.ts` + `proxy.ts` + `app/login` | Optional app password: signed session cookie; `isPublicPath()` lists what customers use without logging in |
 | `lib/backup.ts` + `app/api/health` + `app/locked` | Daily backups (`.data/backups/<date>/`, 14 kept, run by the scheduler), the health check, and the page shown while a server has no password (`DMAICHAT_REQUIRE_PASSWORD=1`) |
 | `Dockerfile` + `docker-compose.yml` + `.env.example` | Production: a standalone build (`BUILD_STANDALONE=1`) run as a non-root user, locked until `DMAICHAT_PASSWORD` is set. Deployment steps are in the README |
+| `lib/channels/webhook.ts` | Checks Meta's signature and turns an Instagram, Messenger or WhatsApp webhook into `InboundEvent`s and message receipts |
+| `lib/channels/inbound.ts` | Saves events first (so none is lost on a restart, none handled twice), then runs each through the engine and sends the answer |
+| `lib/channels/deliver.ts` + `lib/deliver.ts` | Sends what hasn't gone out yet, within Meta's limits (length, buttons, 24-hour window). `deliverReplies()` is the one way out for every channel |
+| `lib/channels/connect.ts` + `graph.ts` | Checks tokens, subscribes the account, renews Instagram tokens; `graph()` calls Meta and explains its errors |
+| `app/api/webhooks/meta` + `app/api/channels` + `components/channels/` | Meta's webhook, connect/disconnect, and the guided setup drawer |
+| `lib/lock.ts` | `withLock(name, fn)`: things that must never run twice at once (booking a slot, sending due emails) |
 | `lib/contacts.ts` | Finding/creating contacts, saving fields and tags |
 | `lib/ai/builder.ts` | "Build with AI": turns a plain-language request into automations (plus a no-key demo parser) |
 | `lib/ai/run-agent.ts` | Runs one agent turn with the AI SDK, including its tools (`handoff_to_human`, `update_lead`) |
 | `lib/ai/prompt.ts` | Builds the system prompt for an agent. Change this to change how all agents behave |
 | `lib/ai/providers.ts` | Turns a saved provider + model ID into an AI SDK model. Add new providers here |
+| `lib/ai/connect.ts` + `components/ai/` | Checks a key with its provider, lists the models it can use, sends a test message, and puts agents on it |
+| `lib/ai/external.ts` | "My own agent": posts the chat to the owner's URL (n8n, Make, code) and reads the reply. The README documents the format; keep both in step |
+| `lib/ai/json.ts` | `generateJson()`: answers that must fit a schema (builder, coach), on any model. Use it instead of `Output.object()` |
+| `lib/ai/errors.ts` | `aiErrorText()`: provider errors in words an owner can act on |
+| `lib/automation-templates.ts` | Ready-made automations in the "New" gallery. They're added switched off, with sample text `problemsOf()` flags |
 | `lib/ai/demo.ts` | Keyword-based replies when no AI is connected |
 | `lib/ai/coach.ts` | Reviews an agent's chats and suggests improvements (structured output) |
 | `lib/agents/templates.ts` | Default goal + instructions for each role (setter, support, sales) |
@@ -99,10 +110,14 @@ npm run build       # production build
 - Keep files readable: one screen per file, small helpers inside the file that uses them.
 - **Tests never write data.** `/api/automations/test` runs `processIncoming()` on a `structuredClone` of the data.
   Keep `processIncoming()` free of direct storage calls so this stays true.
-- **Writes that wait on an AI call go through `transact()`** in `lib/store.ts`, which runs them one at a time.
+- **Writes that wait on something slow go through `transact(fn, lane)`** in `lib/store.ts`. Work in one lane runs one at a time; lanes run side by side,
+  so a slow AI reply in one chat never holds up another. Chats use `chatLane()`; leave the lane out for everything else.
+- **After an `await` inside `transact()`, look things up again** (`db.conversations.find…`) if another lane could have removed or changed them.
 - **`readDb()` returns the shared in-memory copy.** Never change it outside `updateDb()`/`transact()`; clone it (`structuredClone`) for throwaway runs.
 - **Tests never book, email or reach the internet.** Agents get a `dry` calendar unless a real channel passes `{ calendar: "live" }` (only `handleIncoming` and the scheduler do). `tests/setup.ts` makes any un-stubbed `fetch` fail.
 - **Bulk email only through `sendEmail(db, mail, { bulk: true })`** with an `unsubscribeUrl`, and only to `canEmail(contact, true)` people. Email keys go to the browser only through `publicEmail()`.
+- **Channel tokens and app secrets stay on the server.** Send connections to the browser only through `publicChannels()`.
+- **Webhooks are checked on the raw bytes** (`verifySignature()`), before the JSON is read, and answered right away. Never do AI work before answering Meta.
 - **Google secrets stay on the server.** Send the connection to the browser only through `publicGoogle()`.
 - **Tests write to a temporary folder.** Call `useTempDataDir()` from `tests/knowledge/helpers.ts`; never touch `.data/`.
 - **Keep `\p{M}` in word patterns.** Arabic and Indic marks are part of a word; without them words split in half.
@@ -124,7 +139,8 @@ npm run build       # production build
 1. Add the kind to `ProviderKind` in `lib/types.ts`.
 2. Add a preset (label, key URL, env var, suggested models) in `PROVIDER_PRESETS` in `lib/ai/providers.ts`.
 3. Add a `case` in `languageModel()`. OpenAI-compatible APIs can reuse `createOpenAICompatible`.
-4. Add it to the `KINDS` list in `app/(app)/settings/page.tsx`.
+4. Add how to check a key and list models in `checkProvider()` in `lib/ai/connect.ts`.
+5. Add it to the `KINDS` list in `components/ai/connect-ai.tsx`.
 
 ### Add an agent tool (e.g. "check_order_status")
 1. In `lib/ai/run-agent.ts`, add a `tool({ description, inputSchema, execute })` next to `update_lead`.
@@ -136,10 +152,14 @@ npm run build       # production build
 2. Add a template in `ROLE_TEMPLATES` (`lib/agents/templates.ts`), and to `ROLE_ORDER` in the Agents page.
 3. Optionally give it a demo script in `lib/ai/demo.ts`.
 
-### Connect a real channel (Instagram, WhatsApp…)
-Create a webhook route, e.g. `app/api/webhooks/instagram/route.ts`, verify the platform's signature, and call
-`handleIncoming({ channel, trigger, customer, text })`. To send replies back, add an outbound sender that runs
-after `handleIncoming` and posts the new `agent`/`automation`/`you` messages through the platform's API.
+### Connect another channel (Telegram, TikTok…)
+Instagram, Messenger and WhatsApp show the pattern:
+1. Add the channel to `Channel` in `lib/types.ts` and its connection to `ChannelsConfig`.
+2. Add a webhook route like `app/api/webhooks/meta/route.ts`: check the signature on the raw body, `saveInbound()` the events, answer, then `handleInbound()` in `after()`.
+   Add the path to `isPublicPath()` in `lib/auth.ts` if it isn't under `webhooks/`.
+3. Turn its payload into `InboundEvent`s (see `parseWebhook()`), with the platform's message ID so repeats are ignored.
+4. Send replies from `deliverReplies()` in `lib/deliver.ts`: set `externalId` when it went out and `deliveryError` (in plain words) when it didn't.
+5. Add its card and setup steps in `components/channels/`, and tests in `tests/channels/`.
 
 ### Swap in embeddings (semantic search)
 Implement `searchKnowledge()` in `lib/knowledge/search.ts` with vectors, keeping the same signature and the
