@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { emptyContact, validFor } from "../contacts";
+import { withLock } from "../lock";
 import type { Booking, Db } from "../types";
 import type { CalendarPort } from "./calendar";
 import { freeSlots } from "./slots";
@@ -38,7 +39,11 @@ export type NewBooking = {
   timeZone?: string;
 };
 
-export async function createBooking(db: Db, port: CalendarPort, input: NewBooking, now = new Date().toISOString(), ignore?: string): Promise<Booking> {
+/** One booking at a time, so two customers tapping the same time in different chats can't both get it. */
+export const createBooking = (db: Db, port: CalendarPort, input: NewBooking, now = new Date().toISOString(), ignore?: string): Promise<Booking> =>
+  withLock("booking", () => book(db, port, input, now, ignore));
+
+async function book(db: Db, port: CalendarPort, input: NewBooking, now: string, ignore?: string): Promise<Booking> {
   const email = input.email.trim().toLowerCase();
   if (!validFor("email", email)) throw new BookingError("Add a valid email so we can send the details.");
   const name = input.name.trim() || email.split("@")[0];

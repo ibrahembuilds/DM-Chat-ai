@@ -25,6 +25,9 @@ export const STEP_META: Record<StepType, { label: string; blurb: string; color: 
 
 export const STEP_ORDER: StepType[] = ["message", "sequence", "ask", "choice", "condition", "wait", "tag", "stage", "webhook", "gmail", "book", "sheet", "event", "agent", "human"];
 
+/** Steps that stop and wait for the customer's answer. */
+const ASKS: StepType[] = ["ask", "choice", "book"];
+
 /** Which chats each trigger can come from. */
 export const TRIGGER_CHANNELS: Record<Trigger, Channel[]> = {
   comment: ["instagram", "messenger"],
@@ -100,7 +103,8 @@ export function newStep(type: StepType): Step {
     case "stage":
       return { id, type, stage: "qualified" };
     case "wait":
-      return { id, type, amount: 1, unit: "days", cancelOnReply: true };
+      // Under 24 hours: Instagram, Messenger and WhatsApp don't deliver later follow-ups (see problemsOf).
+      return { id, type, amount: 20, unit: "hours", cancelOnReply: true };
     case "webhook":
       return { id, type, url: "" };
     case "agent":
@@ -255,4 +259,123 @@ export function autoLayout(a: Pick<Automation, "steps" | "edges">): Automation["
 export function graphFromSteps(steps: Step[]): Pick<Automation, "steps" | "edges" | "layout"> {
   const edges = chain(steps);
   return { steps, edges, layout: autoLayout({ steps, edges }) };
+}
+
+// ---------- Checking an automation before it goes live ----------
+
+export interface Problem {
+  /** The node it's about, or "trigger". */
+  node: string;
+  text: string;
+  /** "fix": this part won't work. "note": it works, but there's something to know. */
+  level: "fix" | "note";
+}
+
+/** Meta cuts button labels at 20 characters. */
+const BUTTON_MAX = 20;
+const HOURS = { minutes: 1 / 60, hours: 1, days: 24 } as const;
+const isUrl = (s: string) => /^https?:\/\/[^\s/]+/.test(s.trim());
+
+/** What would go wrong with this automation in real chats. The editor shows these on the nodes and above the canvas. */
+export function problemsOf(a: Pick<Automation, "trigger" | "channels" | "steps" | "edges">, agents?: { id: string; name: string; enabled: boolean }[]): Problem[] {
+  const out: Problem[] = [];
+  const live = reachable(a.edges);
+  const byId = new Map(a.steps.map((s) => [s.id, s]));
+  const meta = (a.channels?.length ? a.channels : TRIGGER_CHANNELS[a.trigger]).filter((c) => c === "instagram" || c === "messenger" || c === "whatsapp");
+  if (live.size === 1) out.push({ node: "trigger", level: "fix", text: "Nothing happens yet. Connect the trigger to a step." });
+
+  for (const s of a.steps) {
+    if (!live.has(s.id)) continue; // the canvas already says it never runs
+    const fix = (text: string) => out.push({ node: s.id, level: "fix", text });
+    const note = (text: string) => out.push({ node: s.id, level: "note", text });
+    switch (s.type) {
+      case "message":
+        if (!s.text.trim() && !s.link.trim()) fix("This message is empty, so nothing is sent.");
+        if (/___|example\.com/i.test(s.text + s.link)) fix("This still has sample text in it. Replace it with your own.");
+        else if (s.link.trim() && !isUrl(s.link)) note("The link should start with https:// so people can tap it.");
+        break;
+      case "ask":
+        if (!s.question.trim()) fix("Write the question to ask.");
+        break;
+      case "choice": {
+        const labels = s.options.map((o) => o.label.trim().toLowerCase());
+        if (!s.question.trim()) fix("Write the question to ask.");
+        if (labels.some((l) => !l)) fix("A button has no text.");
+        else if (new Set(labels).size < labels.length) fix("Two buttons have the same text, so only the first one works.");
+        if (meta.length && s.options.some((o) => [...o.label.trim()].length > BUTTON_MAX)) note(`Buttons longer than ${BUTTON_MAX} characters are cut off on Instagram, Messenger and WhatsApp.`);
+        break;
+      }
+      case "condition":
+        if (CONDITION_NEEDS_VALUE[s.check] && !s.value.trim()) fix("Say what to compare with. Right now it always goes down “No”.");
+        break;
+      case "tag":
+        if (!s.tag.trim()) fix("Write the tag to add.");
+        break;
+      case "webhook":
+        if (!isUrl(s.url)) fix("Paste the web address to send the contact to.");
+        break;
+      case "sheet":
+        if (!s.sheetId) fix("Create the Google Sheet first.");
+        break;
+      case "sequence":
+        if (!s.sequenceId) fix("Pick which email sequence to start.");
+        break;
+      case "agent": {
+        const agent = agents?.find((x) => x.id === s.agentId);
+        if (agents && s.agentId && !agent) fix("This agent was deleted. Pick another one.");
+        else if (agent && !agent.enabled) fix(`${agent.name} is turned off, so the chat would go to you.`);
+        break;
+      }
+    }
+  }
+
+  // Walk every path once more to see what the customer actually gets.
+  const flagged = new Set<string>();
+  const flag = (p: Problem) => {
+    if (!flagged.has(p.node + p.text)) out.push(p);
+    flagged.add(p.node + p.text);
+  };
+  /** `hours`: time since they last wrote. `comment`: they only commented so far. `waited`: a Wait since then. */
+  type State = { hours: number; comment: boolean; waited: boolean };
+  const seen = new Map<string, number>();
+  const visit = (id: string, st: State, since: Set<string>) => {
+    const s = byId.get(id);
+    if (!s) return;
+    if (since.has(id)) return flag({ node: id, level: "fix", text: "The path comes back here without waiting for an answer, so it stops. Remove the connection that goes back." });
+    const key = `${id}:${st.comment}:${st.waited}`;
+    if ((seen.get(key) ?? -1) >= st.hours) return;
+    seen.set(key, st.hours);
+    const sends = s.type === "message" || ASKS.includes(s.type) || (s.type === "agent" && s.replyNow);
+    if (sends && meta.length) {
+      if (st.comment && st.waited) {
+        flag({ node: id, level: "fix", text: "After a comment, Instagram and Messenger allow one private message until the person answers. This one comes after a wait, so it won't be delivered unless they wrote back." });
+      } else if (st.hours >= 24) {
+        const only = meta.length === (a.channels?.length || TRIGGER_CHANNELS[a.trigger].length);
+        flag({ node: id, level: only ? "fix" : "note", text: "Instagram, Messenger and WhatsApp only deliver messages within 24 hours of the person's last one. Keep the waits before this step under 24 hours in total." });
+      }
+    }
+    const answered = ASKS.includes(s.type);
+    const next: State = answered
+      ? { hours: 0, comment: false, waited: false }
+      : s.type === "wait"
+        ? { hours: st.hours + Math.max(1, s.amount) * HOURS[s.unit], comment: st.comment, waited: true }
+        : st;
+    const path = answered ? new Set<string>() : new Set(since).add(id);
+    for (const e of a.edges) if (e.from === id) visit(e.to, next, path);
+  };
+  for (const e of a.edges) if (e.from === "trigger") visit(e.to, { hours: 0, comment: a.trigger === "comment", waited: false }, new Set());
+  return out;
+}
+
+/** The automation that always answers first, so `a` never gets a chance. Mirrors findRule() in lib/engine.ts. */
+export function shadowedBy(a: Automation, all: Automation[]): Automation | undefined {
+  const channels = (x: Automation) => (x.channels?.length ? x.channels : TRIGGER_CHANNELS[x.trigger]);
+  const words = (x: Automation) => x.keywords.map((k) => k.trim().toLowerCase()).filter(Boolean);
+  if (!a.enabled) return undefined;
+  const mine = words(a);
+  return all.slice(0, Math.max(0, all.findIndex((x) => x.id === a.id))).find((b) => {
+    if (!b.enabled || b.trigger !== a.trigger || !channels(a).every((c) => channels(b).includes(c))) return false;
+    const theirs = words(b);
+    return mine.length ? mine.every((k) => theirs.includes(k)) : theirs.length === 0;
+  });
 }

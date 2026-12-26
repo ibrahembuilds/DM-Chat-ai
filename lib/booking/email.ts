@@ -1,5 +1,6 @@
 import type { Booking, BookingEmail, Db } from "../types";
 import { emailReady, sendEmail } from "../email/send";
+import { withLock } from "../lock";
 import { GoogleError } from "./google";
 import type { Mail } from "./mime";
 import { slotLabel } from "./time";
@@ -112,6 +113,11 @@ export async function sendDueEmails(
   now: string,
   send: (m: Mail) => Promise<unknown> = (m) => sendEmail(db, { to: m.to, subject: m.subject, html: m.html ?? textToHtml(m.text), text: m.text }),
 ): Promise<number> {
+  // One run at a time: chats and the scheduler both call this, and nobody should get the same email twice.
+  return withLock("booking-emails", () => sendDue(db, now, send));
+}
+
+async function sendDue(db: Db, now: string, send: (m: Mail) => Promise<unknown>): Promise<number> {
   let done = 0;
   for (const { booking: b, kind } of dueEmails(db, now)) {
     const mail = compose(db, b, kind);

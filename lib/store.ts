@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { agentFromTemplate } from "./agents/templates";
+import { defaultChannels } from "./channels/defaults";
 import { defaultBooking, defaultGoogle } from "./booking/defaults";
 import { defaultEmail, newSecret, welcomeTemplate } from "./email/defaults";
 import { emptyContact } from "./contacts";
@@ -61,7 +62,7 @@ function sampleData(): Db {
   const contacts: Contact[] = [jess, daniel, priya];
 
   return {
-    version: 6,
+    version: 7,
     settings: {
       businessName: "Peak Form Coaching",
       businessInfo: [
@@ -89,6 +90,8 @@ function sampleData(): Db {
     secret: newSecret(),
     campaigns: [],
     sequences: [],
+    channels: defaultChannels(),
+    inbound: [],
     providers: [],
     agents: [setter, support, sales],
     automations: [coachingFlow(), programFlow(), mentionFlow()],
@@ -286,7 +289,7 @@ function migrateV4(db: Db): Db {
 
 /** Upgrades v5 to v6: email settings, templates, and a secret for signed links. */
 function migrateV5(db: Db): Db {
-  db.version = 6;
+  (db as unknown as { version: number }).version = 6;
   db.email ??= defaultEmail();
   db.templates ??= [welcomeTemplate(db.settings.businessName)];
   db.emailLog ??= [];
@@ -297,6 +300,29 @@ function migrateV5(db: Db): Db {
   return db;
 }
 
+/** Upgrades v6 to v7: Instagram, Messenger and WhatsApp connections. */
+function migrateV6(db: Db): Db {
+  db.version = 7;
+  db.channels ??= defaultChannels();
+  db.inbound ??= [];
+  return db;
+}
+
+/** One upgrade per version, applied in order: v2 → v3 → … → v7. */
+const UPGRADES: Record<number, (db: Db) => Db> = {
+  2: (db) => migrateV2(db as unknown as Record<string, unknown>),
+  3: migrateV3,
+  4: migrateV4,
+  5: migrateV5,
+  6: migrateV6,
+};
+
+function upgrade(old: Db): Db {
+  let db = old;
+  while (UPGRADES[db.version]) db = UPGRADES[db.version](db);
+  return db;
+}
+
 // ---------- Fast storage ----------
 // The data file is parsed once and kept in memory. It is re-read only when the file changes on disk
 // (e.g. you edited it by hand). Every write bumps a revision number, which the API uses for ETags so
@@ -304,8 +330,15 @@ function migrateV5(db: Db): Db {
 //
 // The cache lives on globalThis because Next.js may bundle this module more than once per server process.
 type Cache = { db: Db; path: string; mtimeMs: number; rev: number };
-const g = globalThis as unknown as { __dmaichat?: Cache; __dmaichatBoot?: string; __dmaichatRev?: number };
+type Lanes = { tails: Map<string, Promise<unknown>>; running: number };
+const g = globalThis as unknown as { __dmaichat?: Cache; __dmaichatBoot?: string; __dmaichatRev?: number; __dmaichatLanes?: Lanes };
 g.__dmaichatBoot ??= Date.now().toString(36);
+const lanes: Lanes = (g.__dmaichatLanes ??= { tails: new Map(), running: 0 });
+
+/** After a failed change the in-memory copy may be half-changed: reload it from disk, unless other chats are still using it. */
+const dropCache = () => {
+  if (lanes.running === 0) g.__dmaichat = undefined;
+};
 
 // Only ever goes up, even after the cache is dropped, so an old ETag never matches new data.
 const nextRev = () => (g.__dmaichatRev = (g.__dmaichatRev ?? 0) + 1);
@@ -323,26 +356,18 @@ export function readDb(): Db {
     return db;
   }
   const cached = g.__dmaichat;
-  if (cached && cached.path === DB_PATH && cached.mtimeMs === fs.statSync(DB_PATH).mtimeMs) return cached.db;
+  // While a chat is being answered, everyone keeps using the same copy, so nobody saves over anybody else.
+  if (cached && cached.path === DB_PATH && (lanes.running > 0 || cached.mtimeMs === fs.statSync(DB_PATH).mtimeMs)) return cached.db;
 
   const db = JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
-  if (db.version === 6) {
+  if (db.version === 7) {
     remember(db);
     return db as Db;
   }
   // Keep a copy of the old file before changing anything.
   fs.copyFileSync(DB_PATH, path.join(dataDir(), `db.v${db.version ?? 1}-backup-${Date.now()}.json`));
-  // v1 data is too different, so start fresh. v2 → v3 → v4 → v5.
-  const upgraded =
-    db.version === 5
-      ? migrateV5(db)
-      : db.version === 4
-        ? migrateV5(migrateV4(db))
-        : db.version === 3
-          ? migrateV5(migrateV4(migrateV3(db)))
-          : db.version === 2
-            ? migrateV5(migrateV4(migrateV3(migrateV2(db))))
-            : seed();
+  // v1 data is too different, so start fresh.
+  const upgraded = UPGRADES[db.version] ? upgrade(db) : seed();
   writeDb(upgraded);
   return upgraded;
 }
@@ -377,29 +402,39 @@ export function updateDb<T>(fn: (db: Db) => T): T {
   try {
     result = fn(db);
   } catch (err) {
-    g.__dmaichat = undefined; // the in-memory copy may be half-changed: reload it from disk
+    dropCache();
     throw err;
   }
   writeDb(db);
   return result;
 }
 
-// Changes that wait on an AI model run one at a time, so two messages arriving together
-// cannot overwrite each other.
-let queue: Promise<unknown> = Promise.resolve();
-
-export function transact<T>(fn: (db: Db) => Promise<T>): Promise<T> {
-  const run = queue.then(async () => {
+/**
+ * Read, change and save, for changes that wait on something slow (an AI model, Google, Meta).
+ *
+ * Work in the same `lane` runs one at a time, so two messages in one chat can't overwrite each other. Different
+ * lanes run side by side, so one slow AI reply never keeps other customers waiting. Every lane works on the same
+ * in-memory copy. Code that two chats must not run at once (booking a time) also takes a lock: see lib/lock.ts.
+ */
+export function transact<T>(fn: (db: Db) => Promise<T>, lane = "main"): Promise<T> {
+  const run = (lanes.tails.get(lane) ?? Promise.resolve()).then(async () => {
     const db = readDb();
+    lanes.running++;
+    let failed = true;
     try {
       const result = await fn(db);
       writeDb(db);
+      failed = false;
       return result;
-    } catch (err) {
-      g.__dmaichat = undefined;
-      throw err;
+    } finally {
+      lanes.running--;
+      if (failed) dropCache();
     }
   });
-  queue = run.catch(() => undefined);
+  const tail = run.catch(() => undefined);
+  lanes.tails.set(lane, tail);
+  void tail.then(() => {
+    if (lanes.tails.get(lane) === tail) lanes.tails.delete(lane);
+  });
   return run;
 }

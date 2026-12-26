@@ -5,6 +5,7 @@
 /*
  * Design tokens. The UI is intentionally neutral: black, white and greys.
  * Color is reserved for meaning: each agent's color, lead stages and "needs you".
+ * Every text color reaches 4.5:1 on --bg, --panel and (except --faint) --hover, so small text stays readable. Check before changing one.
  */
 :root {
   --bg: #ffffff;
@@ -14,16 +15,16 @@
   --line: #ebebec;
   --line-strong: #d9d9dc;
   --text: #0a0a0a;
-  --muted: #6e6e76;
-  --faint: #a1a1a8;
+  --muted: #5c5c64;
+  --faint: #72727b;
   --primary: #0a0a0a;
   --primary-text: #ffffff;
   --accent: #0d9488;
-  --danger: #e5484d;
+  --danger: #cd2b31;
   --danger-soft: #fdecec;
-  --warn: #c27c0e;
+  --warn: #8f5f00;
   --success: #18794e;
-  --ok: #1f9d55;
+  --ok: #157f3f;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.04);
   /* Chart series (validated for color-blind separation and 3:1 contrast on --bg) */
   --series-1: #2a78d6;
@@ -39,7 +40,7 @@
   --line-strong: #303034;
   --text: #ededed;
   --muted: #a1a1aa;
-  --faint: #6b6b73;
+  --faint: #8a8a93;
   --primary: #ededed;
   --primary-text: #0a0a0a;
   --accent: #2dd4bf;

@@ -1,13 +1,14 @@
-import { runAgent } from "./ai/run-agent";
+import { agentIsLive, runAgent } from "./ai/run-agent";
 import type { BookingMode } from "./booking/chat";
 import { sendDueEmails } from "./booking/email";
 import { enroll } from "./email/sequences";
 import { continueBooking, offerBooking, runGoogleAction, type StepCtx } from "./google-steps";
-import { addTag, findOrCreateContact, saveField, validFor } from "./contacts";
+import { addTag, emptyContact, findOrCreateContact, saveField, validFor } from "./contacts";
 import { CONDITION_LABEL, describeStep, fieldLabel, WAIT_MS } from "./flows";
 import { now, transact, uid } from "./store";
-import type { Automation, Channel, Contact, Conversation, Db, Message, Step, Trigger } from "./types";
-import { CHANNEL_LABEL, STAGE_LABEL } from "./types";
+import { fillTemplate } from "./template";
+import type { Attachment, Automation, Channel, Contact, Conversation, Db, Message, Step, Trigger } from "./types";
+import { CHANNEL_LABEL, isMeta, STAGE_LABEL } from "./types";
 
 // The heart of the app: what happens when a customer sends something.
 //
@@ -16,6 +17,7 @@ import { CHANNEL_LABEL, STAGE_LABEL } from "./types";
 //   3. If an automation is waiting for an answer (Ask or Choice node), use it and carry on down the right path.
 //   4. Otherwise, the first automation whose trigger matches walks its graph from the trigger node.
 //   5. Otherwise, the chat's agent replies. If it hands off, the chat moves to "Needs you".
+//      Comments and story mentions are the exception: with no automation for them, nobody gets a message.
 //
 // processIncoming() only changes the `db` object it is given. handleIncoming() loads and saves it,
 // and the test panel runs processIncoming() on a throwaway copy, so tests never touch real data.
@@ -26,6 +28,9 @@ export interface Incoming {
   customer: string;
   text: string;
   visitorId?: string;
+  /** Real Instagram, Messenger and WhatsApp messages (lib/channels/inbound.ts). Finds the chat by Meta's id, not by name. */
+  external?: { userId: string; messageId: string; at: string; phone?: string; commentId?: string; name?: string; handle?: string };
+  attachments?: Attachment[];
   /** Email chats: thread details and the sender's name. */
   email?: { threadId: string; messageId: string; subject: string; references: string; name: string };
 }
@@ -34,6 +39,8 @@ export type TraceKind = "match" | "message" | "ask" | "branch" | "wait" | "webho
 export interface TraceLine {
   kind: TraceKind;
   text: string;
+  /** The automation step this line is about ("trigger" for the match), so the canvas can light it up. */
+  node?: string;
 }
 export interface RunResult {
   convo: Conversation;
@@ -50,11 +57,17 @@ const CONTEXT: Record<Trigger, string | undefined> = {
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Is `word` in `text` as a whole word, in any alphabet? ("link" is in "Link please!", but not in "blinking".) */
+export function hasWord(text: string, word: string) {
+  const w = word.trim().normalize("NFC");
+  return Boolean(w) && new RegExp(`(?<![\\p{L}\\p{N}\\p{M}_])${escapeRe(w)}(?![\\p{L}\\p{N}\\p{M}_])`, "iu").test(text.normalize("NFC"));
+}
+
 export function matches(a: Automation, trigger: Trigger, text: string, channel?: Channel) {
   if (!a.enabled || a.trigger !== trigger) return false;
   if (channel && a.channels?.length && !a.channels.includes(channel)) return false;
-  if (a.keywords.length === 0) return true;
-  return a.keywords.some((k) => new RegExp(`(^|\\W)${escapeRe(k.trim())}(\\W|$)`, "i").test(text));
+  const words = a.keywords.filter((k) => k.trim());
+  return words.length === 0 || words.some((k) => hasWord(text, k));
 }
 
 export function msg(author: Message["author"], text: string, extra: Partial<Message> = {}): Message {
@@ -70,7 +83,49 @@ export function handleIncoming(input: Incoming, opts: { test?: boolean } = {}): 
     const result = await processIncoming(db, input, { booking: { calendar: "live", test: opts.test } });
     await sendDueEmails(db, now()).catch((err) => console.error("[booking emails]", err));
     return result;
-  });
+  }, chatLane(input));
+}
+
+/**
+ * The automation that answers this message. Ones that listen for a word it contains go first; ones that run on any
+ * message only get what's left, whatever order they're in.
+ */
+export function findRule(db: Db, input: Pick<Incoming, "trigger" | "text" | "channel">) {
+  const fitting = db.automations.filter((a) => matches(a, input.trigger, input.text, input.channel));
+  return fitting.find((a) => a.keywords.some((k) => k.trim())) ?? fitting[0];
+}
+
+/** Messages in one chat are handled one after another; different chats side by side (see transact). */
+export const chatLane = (c: { channel: Channel; customer: string; visitorId?: string; external?: { userId: string } }) =>
+  `chat:${c.channel}:${c.external?.userId ?? c.visitorId ?? c.customer}`;
+
+/** The chat this message belongs to. Test messages never land in a real customer's Instagram, Messenger or WhatsApp chat. */
+function findConvo(db: Db, input: Incoming) {
+  const { external: ext, channel } = input;
+  if (ext) return db.conversations.find((c) => c.channel === channel && c.external && (c.external.userId === ext.userId || (ext.phone && c.external.phone === ext.phone)));
+  if (input.visitorId) return db.conversations.find((c) => c.visitorId === input.visitorId);
+  return db.conversations.find((c) => c.channel === channel && c.customer === input.customer && !c.external);
+}
+
+/** The person behind a real Meta message: by Meta's id, then by handle or phone if we knew them before connecting. */
+function findOrCreateExternal(db: Db, input: Incoming): Contact {
+  const { external: ext, channel, customer } = input;
+  if (!ext || !isMeta(channel)) return findOrCreateContact(db, channel, customer);
+  const digits = (s = "") => s.replace(/\D/g, "");
+  const free = (c: Contact) => !c.externalIds?.[channel];
+  const contact =
+    db.contacts.find((c) => c.externalIds?.[channel] === ext.userId) ??
+    (ext.handle ? db.contacts.find((c) => free(c) && c.handles[channel]?.toLowerCase() === ext.handle!.toLowerCase()) : undefined) ??
+    (ext.phone ? db.contacts.find((c) => digits(c.phone) === digits(ext.phone)) : undefined) ??
+    (() => {
+      const created = emptyContact({ name: ext.name || customer });
+      db.contacts.push(created);
+      return created;
+    })();
+  contact.externalIds = { ...contact.externalIds, [channel]: ext.userId };
+  contact.handles[channel] = ext.handle ?? contact.handles[channel] ?? customer;
+  if (ext.phone && !contact.phone) contact.phone = ext.phone;
+  return contact;
 }
 
 /**
@@ -79,12 +134,12 @@ export function handleIncoming(input: Incoming, opts: { test?: boolean } = {}): 
  */
 export async function processIncoming(db: Db, input: Incoming, opts: { fastForward?: boolean; booking?: BookingMode } = {}): Promise<RunResult> {
   const trace: TraceLine[] = [];
-  const log = (kind: TraceKind, text: string) => trace.push({ kind, text });
+  const log = (kind: TraceKind, text: string) => void trace.push({ kind, text, ...(ctx.at ? { node: ctx.at } : {}) });
 
-  const contact = findOrCreateContact(db, input.channel, input.customer);
-  let convo = db.conversations.find((c) =>
-    input.visitorId ? c.visitorId === input.visitorId : c.channel === input.channel && c.customer === input.customer,
-  );
+  const ext = input.external;
+  let convo = findConvo(db, input);
+  const known = ext && convo ? db.contacts.find((c) => c.id === convo!.contactId) : undefined;
+  const contact = known ?? findOrCreateExternal(db, input);
   if (!convo) {
     convo = {
       id: uid(),
@@ -111,10 +166,31 @@ export async function processIncoming(db: Db, input: Incoming, opts: { fastForwa
     if (!contact.email) contact.email = input.customer;
     if (input.email.name && (!contact.name || contact.name === input.customer)) contact.name = input.email.name;
   }
-  convo.messages.push(msg("customer", input.text, CONTEXT[input.trigger] ? { context: CONTEXT[input.trigger] } : {}));
+  if (ext) {
+    // Who to answer, and until when Meta lets us: a direct message opens 24 hours, a comment allows one private reply.
+    const isDm = !ext.commentId;
+    convo.external = {
+      ...convo.external,
+      userId: ext.userId,
+      ...(ext.phone ? { phone: ext.phone } : {}),
+      ...(isDm ? { lastDmAt: ext.at, commentId: undefined, commentAt: undefined } : { commentId: ext.commentId, commentAt: ext.at }),
+    };
+  }
+  convo.messages.push(
+    msg("customer", input.text, {
+      ...(CONTEXT[input.trigger] ? { context: CONTEXT[input.trigger] } : {}),
+      ...(ext ? { externalId: ext.messageId } : {}),
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+    }),
+  );
   convo.updatedAt = now();
   if (convo.status === "done") convo.status = "agent";
 
+  const chat = convo;
+  const done = (): RunResult => {
+    chat.updatedAt = now();
+    return { convo: chat, contact, trace };
+  };
   const ctx: Ctx = { db, convo, contact, log, fastForward: opts.fastForward ?? false, booking: opts.booking ?? { calendar: "dry" } };
 
   // A follow-up (Wait with "only if they don't reply") is cancelled as soon as the customer writes back.
@@ -130,21 +206,29 @@ export async function processIncoming(db: Db, input: Incoming, opts: { fastForwa
   if (convo.status === "needs_you") {
     convo.unread += 1;
     log("info", "A person is handling this chat, so nothing automatic happened.");
-  } else if (convo.flow && !convo.flow.resumeAt) {
+    return done();
+  }
+
+  const rule = findRule(db, input);
+  // A new comment or story reaction with its own automation starts that one; anything else answers the open question.
+  const isAnswer = convo.flow && !convo.flow.resumeAt && (input.trigger === "dm" || (input.trigger === "story_reply" && !rule));
+  if (isAnswer) {
     await continueFlow(ctx, input.text);
   } else {
-    const rule = db.automations.find((a) => matches(a, input.trigger, input.text, input.channel));
     if (rule) {
       rule.fired += 1;
+      ctx.at = "trigger";
       log("match", `Automation “${rule.name}” matched`);
+      convo.flow = null;
       await walk(ctx, rule, next(rule, "trigger", "out"));
+    } else if (input.trigger === "comment" || input.trigger === "mention") {
+      log("info", `No automation for this ${input.trigger === "comment" ? "comment" : "story mention"}, so nothing was sent. Agents only answer direct messages.`);
     } else {
       log("info", "No automation matched");
       await agentReply(ctx);
     }
   }
-  convo.updatedAt = now();
-  return { convo, contact, trace };
+  return done();
 }
 
 interface Ctx {
@@ -154,6 +238,8 @@ interface Ctx {
   log: (kind: TraceKind, text: string) => void;
   fastForward: boolean;
   booking: BookingMode;
+  /** The step that's running now. */
+  at?: string;
 }
 
 const agentName = (db: Db, id: string | null) => db.agents.find((a) => a.id === id)?.name ?? "No agent";
@@ -182,15 +268,24 @@ function check(ctx: Ctx, step: Extract<Step, { type: "condition" }>): boolean {
 }
 
 /** Runs nodes one after another from `start`, following the path each node chooses. */
-async function walk(ctx: Ctx, rule: Automation, start: string | undefined) {
+async function walk(ctx: Ctx, rule: Automation, start: string | undefined, passed: string[] = []) {
   const { db, convo, contact, log } = ctx;
+  const fill = (text: string) => fillTemplate(text, contact, convo.channel, { business: db.settings.businessName }).trim();
+  const visited = new Set(passed);
   let id = start;
-  for (let guard = 0; id && guard < 50; guard++) {
+  while (id) {
     const step = rule.steps.find((s) => s.id === id);
     if (!step) break;
+    ctx.at = step.id;
+    // Two nodes that point at each other would send the same messages over and over. Stop instead.
+    if (visited.has(step.id)) {
+      log("error", "This path loops back to a step that already ran, so it stopped here. Remove the connection that goes back.");
+      break;
+    }
+    visited.add(step.id);
     switch (step.type) {
       case "message": {
-        const text = [step.text, step.link].filter(Boolean).join("\n");
+        const text = [fill(step.text), fill(step.link)].filter(Boolean).join("\n");
         if (text) {
           convo.messages.push(msg("automation", text));
           log("message", `Sent: ${text.replace(/\n/g, " ")}`);
@@ -199,15 +294,16 @@ async function walk(ctx: Ctx, rule: Automation, start: string | undefined) {
         break;
       }
       case "ask":
-        convo.messages.push(msg("automation", step.question));
+        convo.messages.push(msg("automation", fill(step.question)));
         convo.flow = { automationId: rule.id, nodeId: step.id, waitingFor: step.field };
         log("ask", `Asked for ${fieldLabel(step.field).toLowerCase()}. Waiting for the answer…`);
         return;
       case "choice": {
         const options = step.options.map((o) => o.label).filter(Boolean);
-        convo.messages.push(msg("automation", step.question, { options }));
+        const question = fill(step.question);
+        convo.messages.push(msg("automation", question, { options }));
         convo.flow = { automationId: rule.id, nodeId: step.id, waitingFor: step.field };
-        log("ask", `Asked “${step.question}” with buttons: ${options.join(" · ")}`);
+        log("ask", `Asked “${question}” with buttons: ${options.join(" · ")}`);
         return;
       }
       case "condition": {
@@ -236,7 +332,7 @@ async function walk(ctx: Ctx, rule: Automation, start: string | undefined) {
           break;
         }
         const resumeAt = new Date(Date.now() + Math.max(1, step.amount) * WAIT_MS[step.unit]).toISOString();
-        convo.flow = { automationId: rule.id, nodeId: step.id, waitingFor: "", resumeAt };
+        convo.flow = { automationId: rule.id, nodeId: step.id, waitingFor: "", resumeAt, passed: [...visited] };
         log("wait", `${label}. Continues at ${new Date(resumeAt).toLocaleString()}`);
         return;
       }
@@ -280,6 +376,7 @@ async function walk(ctx: Ctx, rule: Automation, start: string | undefined) {
     }
   }
   convo.flow = null;
+  ctx.at = undefined;
   log("info", "Automation finished. The chat's agent answers the next message.");
 }
 
@@ -302,6 +399,7 @@ async function continueFlow(ctx: Ctx, answer: string) {
     return agentReply(ctx);
   }
   convo.flow = null;
+  ctx.at = node.id;
   const value = answer.trim();
 
   if (node.type === "choice") {
@@ -349,6 +447,14 @@ async function continueFlow(ctx: Ctx, answer: string) {
   return walk(ctx, rule, next(rule, node.id, "out"));
 }
 
+/** A person takes the chat: agents stop, and an automation waiting for an answer is dropped. */
+export function takeOver(convo: Conversation, note: string) {
+  if (convo.status === "needs_you") return;
+  convo.status = "needs_you";
+  convo.flow = null;
+  convo.messages.push(msg("system", note));
+}
+
 /** What the Google steps need from the engine. */
 const google = (ctx: Ctx): StepCtx => ({ ...ctx, say: (author, text, extra) => void ctx.convo.messages.push(msg(author, text, extra)) });
 
@@ -381,22 +487,20 @@ async function sendToApp(ctx: Ctx, rule: Automation, step: Extract<Step, { type:
   }
 }
 
-/** Continues automations whose Wait time is up. Called by lib/scheduler.ts every few seconds. */
-export async function resumeDueFlows(db: Db, at = Date.now()): Promise<number> {
-  let resumed = 0;
-  for (const convo of db.conversations) {
-    const flow = convo.flow;
-    if (!flow?.resumeAt || Date.parse(flow.resumeAt) > at) continue;
-    convo.flow = null;
-    const rule = db.automations.find((a) => a.id === flow.automationId);
-    if (!rule || !rule.enabled || convo.status === "needs_you") continue;
-    const contact = db.contacts.find((c) => c.id === convo.contactId);
-    if (!contact) continue;
-    await walk({ db, convo, contact, log: () => {}, fastForward: false, booking: { calendar: "live" } }, rule, next(rule, flow.nodeId, "out"));
-    convo.updatedAt = now();
-    resumed++;
-  }
-  return resumed;
+/** Chats whose Wait time is up. Cheap, so the scheduler can ask every few seconds. */
+export const dueFlows = (db: Db, at = Date.now()) => db.conversations.filter((c) => c.flow?.resumeAt && Date.parse(c.flow.resumeAt) <= at);
+
+/** Continues one chat's automation after its Wait. Returns false if there was nothing to do any more. */
+export async function resumeFlow(db: Db, convo: Conversation, at = Date.now()): Promise<boolean> {
+  const flow = convo.flow;
+  if (!flow?.resumeAt || Date.parse(flow.resumeAt) > at) return false;
+  convo.flow = null;
+  const rule = db.automations.find((a) => a.id === flow.automationId);
+  const contact = db.contacts.find((c) => c.id === convo.contactId);
+  if (!rule || !rule.enabled || !contact || convo.status === "needs_you") return false;
+  await walk({ db, convo, contact, log: () => {}, fastForward: false, booking: { calendar: "live" } }, rule, next(rule, flow.nodeId, "out"), flow.passed);
+  convo.updatedAt = now();
+  return true;
 }
 
 async function agentReply(ctx: Ctx) {
@@ -408,7 +512,21 @@ async function agentReply(ctx: Ctx) {
     log("human", agent ? "Autopilot is off, so the chat went to you." : "No agent on this chat, so it went to you.");
     return;
   }
+  // Demo replies are for trying the app out. A real customer on Instagram, Messenger or WhatsApp gets you instead.
+  if (convo.external && !agentIsLive(db, agent)) {
+    convo.status = "needs_you";
+    convo.unread += 1;
+    const why = `${agent.name} has no AI connected, so this chat went to you. Connect one in Settings → Your AI.`;
+    convo.messages.push(msg("system", why));
+    log("human", why);
+    return;
+  }
   const r = await runAgent(db, agent, convo, "reply", contact, ctx.booking);
+  // You answered while the agent was still thinking: your reply counts, so its reply is dropped.
+  if ((convo.status as Conversation["status"]) === "needs_you" && !r.booking) {
+    log("human", `You took over while ${agent.name} was writing, so its reply wasn't sent.`);
+    return;
+  }
   if (r.text) {
     const b = r.booking;
     convo.messages.push(

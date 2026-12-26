@@ -130,7 +130,7 @@ export async function offerBooking(ctx: StepCtx, rule: Automation, step: Extract
     return "none";
   }
   const labels = times.map((t) => label(db, t));
-  ctx.say("automation", step.question, { options: labels });
+  ctx.say("automation", fillTemplate(step.question, ctx.contact, ctx.convo.channel, { business: ctx.db.settings.businessName }), { options: labels });
   convo.flow = { automationId: rule.id, nodeId: step.id, waitingFor: "" };
   log("ask", `Offered times: ${labels.join(" · ")}`);
   return "paused";
