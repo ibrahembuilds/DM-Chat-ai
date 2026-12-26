@@ -2,7 +2,8 @@
 
 // Small, shared building blocks. Every screen is made from these, so changing a style here changes it everywhere.
 
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
+import { X } from "lucide-react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import type { AgentColor, Channel, Stage } from "@/lib/types";
 import { CHANNEL_LABEL, STAGE_LABEL } from "@/lib/types";
 import { ChannelLogo } from "./logos";
@@ -95,19 +96,19 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
 
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
+    <header className="mb-6 flex flex-wrap items-end justify-between gap-4 sm:mb-8">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {description && <p className="mt-1 max-w-2xl text-muted">{description}</p>}
       </div>
-      {actions && <div className="flex gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </header>
   );
 }
 
-export function Card({ children, className, title, description, actions }: { children?: ReactNode; className?: string; title?: string; description?: ReactNode; actions?: ReactNode }) {
+export function Card({ id, children, className, title, description, actions }: { /** For links like /settings#ai. */ id?: string; children?: ReactNode; className?: string; title?: string; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <section className={cx("rounded-xl border border-line bg-bg", className)}>
+    <section id={id} className={cx("scroll-mt-6 rounded-xl border border-line bg-bg", className)}>
       {title && (
         <div className={cx("flex items-start justify-between gap-4 px-5 py-4", children !== undefined && "border-b border-line")}>
           <div>
@@ -152,6 +153,80 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
   );
 }
 
+/** A panel that slides over the right side (full width on phones). Closes with Escape, the × or a click outside. */
+/** A panel from the right. `flush` leaves padding and scrolling to the content. */
+export function Drawer({ title, description, icon, flush, onClose, children }: { title: string; description?: ReactNode; icon?: ReactNode; flush?: boolean; onClose: () => void; children: ReactNode }) {
+  const panel = useRef<HTMLElement>(null);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    panel.current?.focus();
+    const keys = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close.current();
+    };
+    window.addEventListener("keydown", keys);
+    return () => {
+      window.removeEventListener("keydown", keys);
+      before?.focus();
+    };
+  }, []);
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
+      <aside
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        className="rise flex h-full w-full max-w-[520px] flex-col border-l border-line bg-bg shadow-soft outline-none"
+      >
+        <header className="flex items-center gap-3 border-b border-line px-5 py-4">
+          {icon}
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold">{title}</h2>
+            {description && <p className="text-xs text-muted">{description}</p>}
+          </div>
+          <button onClick={onClose} aria-label="Close" className="rounded-md p-1.5 text-muted hover:bg-hover">
+            <X size={16} />
+          </button>
+        </header>
+        {flush ? children : <div className="min-h-0 flex-1 overflow-auto p-5">{children}</div>}
+      </aside>
+    </div>
+  );
+}
+
+/** Text with a Copy button, for things to paste somewhere else. */
+export function CopyLine({ value, label }: { value: string; label: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const text = useRef<HTMLElement>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setState("copied");
+    } catch {
+      // The clipboard only works on https and localhost: select the text so Ctrl+C works.
+      if (text.current) getSelection()?.selectAllChildren(text.current);
+      setState("failed");
+    }
+    setTimeout(() => setState("idle"), 2000);
+  }
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-line bg-panel p-1.5 pl-3">
+      <code ref={text} aria-label={label} className="min-w-0 flex-1 truncate font-mono text-xs text-muted">
+        {value}
+      </code>
+      <Button size="sm" variant="secondary" onClick={copy} aria-label={`Copy ${label}`}>
+        {state === "copied" ? "Copied" : state === "failed" ? "Press Ctrl+C" : "Copy"}
+      </Button>
+    </div>
+  );
+}
+
 // ---------- Agents, channels, stages ----------
 
 export const AGENT_HEX: Record<AgentColor, string> = {
@@ -185,7 +260,7 @@ export function AgentAvatar({ name, color, size = 28 }: { name: string; color: A
 
 export function PersonAvatar({ name, size = 32 }: { name: string; size?: number }) {
   return (
-    <span aria-hidden className="grid shrink-0 place-items-center rounded-full bg-subtle font-medium text-muted" style={{ width: size, height: size, fontSize: size * 0.4 }}>
+    <span aria-hidden className="grid shrink-0 place-items-center rounded-full border border-line bg-subtle font-medium text-muted" style={{ width: size, height: size, fontSize: size * 0.4 }}>
       {name.replace(/[^a-z0-9]/gi, "").slice(0, 1).toUpperCase() || "?"}
     </span>
   );

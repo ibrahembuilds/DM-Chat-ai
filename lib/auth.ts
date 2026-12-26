@@ -86,11 +86,11 @@ export const passwordRequired = () => ["1", "true"].includes(process.env.DMAICHA
 export const SESSION_COOKIE = "dmai_session";
 export const SESSION_MAX_AGE = SESSION_DAYS * 24 * 60 * 60;
 
-/** Paths customers (or Google, or a cron job) use, which never ask for the password. */
+/** Paths customers (or Google, Meta, or a cron job) use, which never ask for the password. */
 export function isPublicPath(p: string) {
   return (
     /^\/(_next|favicon|logo\.svg|w(\/|$)|widget\.js|book(\/|$)|u\/|login(\/|$)|locked(\/|$))/.test(p) ||
-    /^\/api\/(widget|book\/|u\/|t\/|login|cron|health)/.test(p)
+    /^\/api\/(widget|webhooks\/|book\/|u\/|t\/|login|cron|health)/.test(p)
   );
 }
 

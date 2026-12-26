@@ -49,6 +49,8 @@ export function buildInstructions(
     "- Ask at most one question per message.",
     "- Always reply in the same language the customer writes in.",
     "- Only state facts found in the business info or your knowledge below. Never invent prices, policies, discounts or links.",
+    "- You only see text. For [Photo], [Video] or [Voice message], say you can't open it here and ask them to describe it in words.",
+    mode === "reply" && "- If someone asks whether you're a bot or an AI, say yes, you're an AI assistant, and offer to get a person.",
     mode === "reply"
       ? "- If you can't help, the customer asks for a person, or they are upset, call handoff_to_human and tell them a teammate will reply here."
       : "- You are writing a DRAFT for a human teammate to review and send. Do not mention being an AI.",

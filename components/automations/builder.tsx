@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/shell";
-import { Button, Input, Select, Textarea, cx } from "@/components/ui";
+import { ModelField, useModels } from "@/components/ai/model-field";
+import { Button, Drawer, Select, Textarea } from "@/components/ui";
 import type { BuilderResult, DraftAutomation } from "@/lib/ai/builder";
 import { api, errorText, usePoll, type AgentWithStats } from "@/lib/client";
-import { STEP_META, describeStep, outputsOf } from "@/lib/flows";
+import { STEP_META, describeStep, outputsOf, problemsOf } from "@/lib/flows";
 import { NodeIcon } from "./node-icons";
 import type { Automation, PublicProvider, Settings } from "@/lib/types";
 import { TRIGGER_LABEL } from "@/lib/types";
@@ -25,7 +27,8 @@ export function Builder({ agents, onClose, onSaved }: { agents: AgentWithStats[]
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [saved, setSaved] = useState<Set<string>>(new Set());
+  /** Drafts saved so far, and whether they were switched on. */
+  const [saved, setSaved] = useState<Map<string, boolean>>(new Map());
   const endRef = useRef<HTMLDivElement>(null);
   const agentName = (id: string | null) => agents.find((a) => a.id === id)?.name ?? "Channel's agent";
 
@@ -52,27 +55,31 @@ export function Builder({ agents, onClose, onSaved }: { agents: AgentWithStats[]
     }
   }
 
-  async function save(d: DraftAutomation, key: string, open: boolean) {
-    const a = await api<Automation>("/api/automations", { method: "POST", json: d });
-    setSaved(new Set(saved).add(key));
-    onSaved(a, open);
+  /** Saved switched off unless you say otherwise: once a channel is connected, an automation that's on writes to real people. */
+  async function save(d: DraftAutomation, key: string, then: "edit" | "turn on") {
+    setProblem(null);
+    try {
+      const enabled = then === "turn on";
+      const a = await api<Automation>("/api/automations", { method: "POST", json: { ...d, enabled } });
+      setSaved(new Map(saved).set(key, enabled));
+      onSaved(a, then === "edit");
+    } catch (e) {
+      setProblem(errorText(e));
+    }
   }
 
   return (
-    <div className="fixed inset-0 z-30 flex justify-end bg-black/20" onClick={onClose}>
-      <aside onClick={(e) => e.stopPropagation()} className="rise flex h-full w-full max-w-[480px] flex-col border-l border-line bg-bg shadow-soft">
-        <header className="flex items-center gap-3 border-b border-line px-5 py-4">
-          <span className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-primary-text">
-            <Icon d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z" size={16} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="font-semibold">Build with AI</p>
-            <p className="text-xs text-muted">Describe what should happen. Review, then save.</p>
-          </div>
-          <button onClick={onClose} aria-label="Close" className="rounded-md p-1.5 text-muted hover:bg-hover">
-            <Icon d="M18 6 6 18M6 6l12 12" size={16} />
-          </button>
-        </header>
+    <Drawer
+      title="Build with AI"
+      description="Describe what should happen. Review, then save."
+      icon={
+        <span className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-primary-text">
+          <Icon d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z" size={16} />
+        </span>
+      }
+      onClose={onClose}
+      flush
+    >
         <ModelPicker />
 
         <div className="min-h-0 flex-1 space-y-4 overflow-auto px-5 py-4">
@@ -96,6 +103,7 @@ export function Builder({ agents, onClose, onSaved }: { agents: AgentWithStats[]
                 <p className="text-[13px] leading-relaxed">{t.text}</p>
                 {t.automations?.map((d, j) => {
                   const key = `${i}-${j}`;
+                  const fixes = [...new Set(problemsOf(d, agents.length ? agents : undefined).filter((p) => p.level === "fix").map((p) => p.text))];
                   return (
                     <div key={key} className="rounded-xl border border-line">
                       <div className="border-b border-line px-4 py-3">
@@ -118,18 +126,23 @@ export function Builder({ agents, onClose, onSaved }: { agents: AgentWithStats[]
                           </li>
                         ))}
                       </ol>
-                      <div className="flex gap-2 border-t border-line px-4 py-2.5">
+                      <div className="space-y-2 border-t border-line px-4 py-2.5">
+                        {fixes.map((p) => (
+                          <p key={p} className="text-xs text-warn">
+                            {p}
+                          </p>
+                        ))}
                         {saved.has(key) ? (
-                          <span className="text-[13px] text-ok">Saved ✓</span>
+                          <span className="text-[13px] text-ok">{saved.get(key) ? "Saved and on ✓" : "Saved ✓ It's off until you turn it on."}</span>
                         ) : (
-                          <>
-                            <Button size="sm" onClick={() => save(d, key, true)}>
-                              Save & open editor
+                          <div className="flex gap-2">
+                            <Button size="sm" onClick={() => save(d, key, "edit")}>
+                              Save and test it
                             </Button>
-                            <Button size="sm" variant="secondary" onClick={() => save(d, key, false)}>
-                              Save
+                            <Button size="sm" variant="secondary" disabled={fixes.length > 0} title={fixes.length ? "Fix the points above first" : undefined} onClick={() => save(d, key, "turn on")}>
+                              Save and turn on
                             </Button>
-                          </>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -172,8 +185,7 @@ export function Builder({ agents, onClose, onSaved }: { agents: AgentWithStats[]
             </div>
           </div>
         </form>
-      </aside>
-    </div>
+    </Drawer>
   );
 }
 
@@ -182,25 +194,36 @@ function ModelPicker() {
   const { data } = usePoll<{ providers: PublicProvider[]; presets: Record<string, { models: string[] }> }>("/api/providers", 60000);
   const [s, setS] = useState<Settings["assistant"] | null>(null);
   useEffect(() => {
-    api<Settings>("/api/settings").then((r) => setS(r.assistant));
+    api<Settings>("/api/settings").then((r) => setS(r.assistant), () => {});
   }, []);
+  const provider = data?.providers.find((p) => p.id === s?.providerId);
+  const { models, loading } = useModels(provider?.id, provider ? (data?.presets[provider.kind]?.models ?? []) : []);
   if (!data || !s) return null;
 
   const save = (assistant: Settings["assistant"]) => {
     setS(assistant);
-    api("/api/settings", { method: "PUT", json: { assistant } });
+    api("/api/settings", { method: "PUT", json: { assistant } }).catch(() => {});
   };
-  const provider = data.providers.find((p) => p.id === s.providerId);
+  // Your own agent answers customers. Building automations needs a model.
+  const usable = data.providers.filter((p) => p.kind !== "webhook");
 
-  if (data.providers.length === 0) {
-    return <p className="border-b border-line bg-panel px-5 py-2 text-xs text-muted">Demo builder. Add an AI provider in Settings for a smarter one.</p>;
+  if (usable.length === 0) {
+    return (
+      <p className="border-b border-line bg-panel px-5 py-2 text-xs text-muted">
+        Simple builder: it understands plain requests like the ones below.{" "}
+        <Link href="/settings#ai" className="text-text underline underline-offset-2">
+          Connect your AI
+        </Link>{" "}
+        for anything bigger.
+      </p>
+    );
   }
   return (
-    <div className="flex items-center gap-2 border-b border-line bg-panel px-5 py-2">
-      <span className="text-xs text-muted">Model</span>
+    <div className="flex items-center gap-2 border-b border-line bg-panel px-5 py-2.5">
+      <span className="shrink-0 text-xs text-muted">Built by</span>
       <Select
         aria-label="Builder provider"
-        className="h-7 w-auto text-xs"
+        className={provider ? "min-w-0 flex-1" : "w-auto"}
         value={s.providerId ?? ""}
         onChange={(e) => {
           const p = data.providers.find((x) => x.id === e.target.value);
@@ -208,27 +231,24 @@ function ModelPicker() {
         }}
       >
         <option value="">Auto (first live agent)</option>
-        {data.providers.map((p) => (
+        {usable.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
           </option>
         ))}
       </Select>
       {provider && (
-        <Input
-          aria-label="Builder model"
-          list="builder-models"
-          className={cx("h-7 flex-1 text-xs")}
-          value={s.model}
-          onChange={(e) => setS({ ...s, model: e.target.value })}
-          onBlur={() => save(s)}
-        />
+        <div className="min-w-0 flex-1" onBlur={() => save(s)}>
+          <ModelField
+            id="builder-model"
+            label="Builder model"
+            value={s.model}
+            models={models}
+            loading={loading}
+            onChange={(model) => (models.some((m) => m.id === model) ? save({ ...s, model }) : setS({ ...s, model }))}
+          />
+        </div>
       )}
-      <datalist id="builder-models">
-        {(provider ? (data.presets[provider.kind]?.models ?? []) : []).map((m) => (
-          <option key={m} value={m} />
-        ))}
-      </datalist>
     </div>
   );
 }

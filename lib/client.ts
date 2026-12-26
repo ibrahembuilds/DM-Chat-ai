@@ -11,10 +11,24 @@ export async function api<T>(url: string, init?: RequestInit & { json?: unknown 
     headers: { "Content-Type": "application/json", ...init?.headers },
     body: init?.json !== undefined ? JSON.stringify(init.json) : init?.body,
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
+  // A proxy or a restarting server can answer with an HTML page instead of JSON.
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data === null) throw new ApiError(data?.error ?? (res.status >= 500 || res.ok ? "The server isn't answering right now. Try again in a moment." : `Request failed (${res.status})`), data);
   return data as T;
 }
+
+/** A refused request. `data` is the whole answer, for the few places that need more than the message. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly data: Record<string, unknown> | null,
+  ) {
+    super(message);
+  }
+}
+
+/** "1 chat", "3 chats" */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Fetch now and every `ms` while the tab is visible. Pass null to pause. */
 export function usePoll<T>(url: string | null, ms = 2500) {
@@ -59,6 +73,28 @@ export function timeAgo(iso: string) {
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
+}
+
+/**
+ * Links like /settings#google: scrolls there and keeps the spot while the cards above it load and grow.
+ * Stops as soon as the person scrolls themselves.
+ */
+export function useHashScroll() {
+  useEffect(() => {
+    if (!location.hash) return;
+    const go = () => document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" });
+    const seen = new ResizeObserver(go);
+    const page = document.querySelector("main > *");
+    if (page) seen.observe(page);
+    const stop = () => {
+      seen.disconnect();
+      clearTimeout(timer);
+      for (const e of ["wheel", "touchstart", "keydown", "pointerdown"]) window.removeEventListener(e, stop);
+    };
+    const timer = setTimeout(stop, 3000);
+    for (const e of ["wheel", "touchstart", "keydown", "pointerdown"]) window.addEventListener(e, stop, { passive: true });
+    return stop;
+  }, []);
 }
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));

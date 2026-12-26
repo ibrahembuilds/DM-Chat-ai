@@ -30,13 +30,13 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/style.css";
-import { LayoutGrid, Maximize2, MousePointer2, Plus, Trash2, Undo2, X } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type DragEvent } from "react";
+import { CopyPlus, LayoutGrid, Maximize2, MousePointer2, Plus, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { ChannelLogo } from "@/components/logos";
 import { Button, Input, Select, Tabs, Textarea, cx } from "@/components/ui";
 import type { AgentWithStats } from "@/lib/client";
 import { GoogleStepFields, SequenceFields } from "./google-fields";
-import { CONDITION_LABEL, CONDITION_NEEDS_VALUE, COL, STEP_META, STEP_ORDER, TRIGGER_CHANNELS, autoLayout, describeStep, newStep, outputsOf, reachable } from "@/lib/flows";
+import { CONDITION_LABEL, CONDITION_NEEDS_VALUE, COL, STEP_META, STEP_ORDER, TRIGGER_CHANNELS, autoLayout, describeStep, newStep, outputsOf, problemsOf, reachable, type Problem } from "@/lib/flows";
 import type { Automation, Channel, ConditionCheck, FlowEdge, Step, StepType, Trigger } from "@/lib/types";
 import { CHANNELS, CHANNEL_LABEL, CONTACT_FIELDS, STAGES, STAGE_LABEL, TRIGGER_LABEL } from "@/lib/types";
 import { NodeIcon } from "./node-icons";
@@ -106,13 +106,39 @@ function fromFlow(base: Automation, nodes: FlowNode[], edges: Edge[]): Automatio
 }
 
 // Node components read shared things (agents, which nodes are connected) from context.
-const CanvasCtx = createContext<{ agents: AgentWithStats[]; live: Set<string> }>({ agents: [], live: new Set() });
+interface Shared {
+  agents: AgentWithStats[];
+  live: Set<string>;
+  problems: Map<string, Problem[]>;
+  /** Steps the last test message went through. */
+  ran: Set<string>;
+  /** Custom answers this automation saves, offered as {placeholders}. */
+  saved: string[];
+}
+const CanvasCtx = createContext<Shared>({ agents: [], live: new Set(), problems: new Map(), ran: new Set(), saved: [] });
+
+const nodeFrame = (selected: boolean | undefined, ran: boolean) =>
+  cx("w-[260px] rounded-xl border bg-bg shadow-soft transition", selected ? "border-text ring-4 ring-text/5" : ran ? "border-ok ring-4 ring-ok/15" : "border-line");
+
+/** What's wrong with a step, shown on its card. */
+function NodeProblems({ id }: { id: string }) {
+  const problems = useContext(CanvasCtx).problems.get(id);
+  if (!problems) return null;
+  const first = problems.find((p) => p.level === "fix") ?? problems[0];
+  return (
+    <p className="flex gap-1.5 border-t border-line px-3.5 py-2 text-[11px] leading-snug text-warn">
+      <TriangleAlert size={12} className="mt-px shrink-0" />
+      <span className="line-clamp-3">{first.text}</span>
+    </p>
+  );
+}
 
 // ---------- Node cards ----------
 
 function TriggerNodeView({ data, selected }: NodeProps<TriggerNodeT>) {
+  const { ran } = useContext(CanvasCtx);
   return (
-    <div className={cx("w-[260px] rounded-xl border bg-bg shadow-soft transition", selected ? "border-text ring-4 ring-text/5" : "border-line")}>
+    <div className={nodeFrame(selected, ran.has("trigger"))}>
       <div className="flex items-start gap-3 p-3.5">
         <NodeIcon type="trigger" size={34} />
         <div className="min-w-0 flex-1">
@@ -135,13 +161,14 @@ function TriggerNodeView({ data, selected }: NodeProps<TriggerNodeT>) {
           <span className="text-xs text-muted">any message</span>
         )}
       </div>
+      <NodeProblems id="trigger" />
       <Handle type="source" position={Position.Right} id="out" />
     </div>
   );
 }
 
 function StepNodeView({ id, data, selected }: NodeProps<StepNodeT>) {
-  const { agents, live } = useContext(CanvasCtx);
+  const { agents, live, ran } = useContext(CanvasCtx);
   const step = data.step;
   const meta = STEP_META[step.type];
   const outs = outputsOf(step);
@@ -155,11 +182,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeT>) {
 
   return (
     <div
-      className={cx(
-        "w-[260px] rounded-xl border bg-bg shadow-soft transition",
-        selected ? "border-text ring-4 ring-text/5" : "border-line",
-        !live.has(id) && "opacity-55",
-      )}
+      className={cx(nodeFrame(selected, ran.has(id)), !live.has(id) && "opacity-55")}
     >
       <Handle type="target" position={Position.Left} />
       <div className="flex items-start gap-3 p-3.5">
@@ -170,6 +193,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeT>) {
         </div>
       </div>
       {!live.has(id) && <p className="-mt-1 px-3.5 pb-2 text-[11px] text-warn">Not connected: this never runs</p>}
+      <NodeProblems id={id} />
       {branching && (
         <div className="border-t border-line py-1">
           {outs.map((o) => (
@@ -205,18 +229,37 @@ function Editor({ initial, agents, onChange }: { initial: Automation; agents: Ag
   const [tab, setTab] = useState<"edit" | "test">("edit");
   // The last deleted steps (and their connections), so a slip can be undone.
   const [removed, setRemoved] = useState<{ nodes: FlowNode[]; edges: Edge[] } | null>(null);
-  const { screenToFlowPosition, fitView } = useReactFlow();
+  const { screenToFlowPosition, fitView, getZoom, getNode, setViewport } = useReactFlow();
+  const pane = useRef<HTMLDivElement>(null);
 
-  // Zoom to show the whole flow once every node has been measured (only on open).
+  // Once every node has been measured (only on open): show the whole flow, or, if that makes it too small to read,
+  // the start of it.
   const measured = useNodesInitialized();
   const [fitted, setFitted] = useState(false);
   if (measured && !fitted) setFitted(true);
   useEffect(() => {
-    if (fitted) fitView({ padding: 0.15, maxZoom: 1 });
-  }, [fitted, fitView]);
+    if (!fitted) return;
+    fitView({ padding: "6%", maxZoom: 1 }).then(() => {
+      const first = getNode("trigger")?.position;
+      if (!first || getZoom() >= 0.55) return;
+      const zoom = 0.75;
+      setViewport({ zoom, x: 32 - first.x * zoom, y: (pane.current?.clientHeight ?? 600) * 0.4 - first.y * zoom });
+    });
+  }, [fitted, fitView, getNode, getZoom, setViewport]);
 
   const current = useMemo(() => fromFlow(initial, nodes, edges), [initial, nodes, edges]);
-  const live = useMemo(() => reachable(current.edges), [current.edges]);
+  const [ran, setRan] = useState<string[]>([]);
+  const problems = useMemo(() => problemsOf(current, agents), [current, agents]);
+  const shared = useMemo<Shared>(
+    () => ({
+      agents,
+      live: reachable(current.edges),
+      problems: problems.reduce((m, p) => m.set(p.node, [...(m.get(p.node) ?? []), p]), new Map<string, Problem[]>()),
+      ran: new Set(tab === "test" ? ran : []),
+      saved: [...new Set(current.steps.flatMap((s) => ((s.type === "ask" || s.type === "choice") && s.field && !CONTACT_FIELDS.some((f) => f.id === s.field) ? [s.field] : [])))],
+    }),
+    [agents, current, problems, ran, tab],
+  );
   useEffect(() => {
     onChange(current);
   }, [current, onChange]);
@@ -233,6 +276,13 @@ function Editor({ initial, agents, onChange }: { initial: Automation; agents: Ag
   function select(id: string) {
     setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === id })));
     setTab("edit");
+    // On phones the panel covers half the canvas, so bring the step into the part you can still see.
+    if (window.matchMedia("(max-width: 767px)").matches) show(id);
+  }
+
+  /** Moves the canvas to a step, once the panel next to it has its new size. */
+  function show(id: string) {
+    setTimeout(() => fitView({ nodes: [{ id }], maxZoom: Math.max(0.75, Math.min(1, getZoom())), padding: "6%", duration: 250 }), 80);
   }
 
   /** Adds a node. If `after` is given, it's placed to the right and connected from that output. */
@@ -262,6 +312,17 @@ function Editor({ initial, agents, onChange }: { initial: Automation; agents: Ag
     addNode(type, screenToFlowPosition({ x: e.clientX - 130, y: e.clientY - 30 }));
   }
 
+  /** A copy next to the original, ready to connect. */
+  function copyNode(id: string) {
+    const from = nodes.find((n): n is StepNodeT => n.id === id && n.type === "step");
+    if (!from) return;
+    const step = structuredClone(from.data.step);
+    step.id = rid();
+    if (step.type === "choice") step.options = step.options.map((o) => ({ ...o, id: rid() }));
+    const copy: StepNodeT = { id: step.id, type: "step", position: { x: from.position.x + 40, y: from.position.y + 170 }, data: { step }, selected: true };
+    setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), copy]);
+  }
+
   function updateStep(id: string, patch: Partial<Step>) {
     setNodes((ns) => ns.map((n) => (n.id === id && n.type === "step" ? ({ ...n, data: { step: { ...n.data.step, ...patch } as Step } } as StepNodeT) : n)));
   }
@@ -286,15 +347,16 @@ function Editor({ initial, agents, onChange }: { initial: Automation; agents: Ag
   function tidy() {
     const layout = autoLayout(current);
     setNodes((ns) => ns.map((n) => ({ ...n, position: layout[n.id] ?? n.position })));
-    setTimeout(() => fitView({ padding: 0.2, duration: 300 }), 50);
+    setTimeout(() => fitView({ padding: "6%", duration: 300 }), 50);
   }
 
   return (
-    <CanvasCtx.Provider value={{ agents, live }}>
-      <div className="flex min-h-0 flex-1">
+    <CanvasCtx.Provider value={shared}>
+      {/* On phones the editor panel is a sheet under the canvas: it opens when you pick a step or start testing. */}
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <Palette onAdd={quickAdd} />
 
-        <div className="relative min-w-0 flex-1" onDragOver={(e) => (e.preventDefault(), (e.dataTransfer.dropEffect = "copy"))} onDrop={onDrop}>
+        <div ref={pane} className="relative min-h-0 min-w-0 flex-1" onDragOver={(e) => (e.preventDefault(), (e.dataTransfer.dropEffect = "copy"))} onDrop={onDrop}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -314,12 +376,12 @@ function Editor({ initial, agents, onChange }: { initial: Automation; agents: Ag
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1.4} />
             <Controls showInteractive={false} position="bottom-left" />
-            <MiniMap pannable zoomable position="bottom-right" nodeBorderRadius={10} style={{ width: 168, height: 112 }} />
+            <MiniMap className="hidden md:block" pannable zoomable position="bottom-right" nodeBorderRadius={10} style={{ width: 168, height: 112 }} />
             <Panel position="top-right" className="flex gap-1.5">
               <Button variant="secondary" size="sm" onClick={tidy} title="Arrange nodes neatly">
                 <LayoutGrid size={14} /> Tidy up
               </Button>
-              <Button variant="secondary" size="sm" onClick={() => fitView({ padding: 0.2, duration: 300 })} title="Fit everything on screen">
+              <Button variant="secondary" size="sm" onClick={() => fitView({ padding: "6%", duration: 300 })} title="Fit everything on screen">
                 <Maximize2 size={14} /> Fit
               </Button>
             </Panel>
@@ -334,13 +396,25 @@ function Editor({ initial, agents, onChange }: { initial: Automation; agents: Ag
                 </button>
               </Panel>
             )}
-            <Panel position="top-left" className="pointer-events-none hidden items-center gap-1.5 rounded-full border border-line bg-bg/90 px-3 py-1 text-[11px] whitespace-nowrap text-muted shadow-soft backdrop-blur xl:flex">
-              <MousePointer2 size={12} /> Drag from a dot to connect
+            <Panel position="top-left" className="flex flex-col items-start gap-2">
+              <AddMenu onAdd={quickAdd} />
+              {problems.length > 0 ? (
+                <ProblemList problems={problems} nameOf={(id) => (id === "trigger" ? "Trigger" : STEP_META[current.steps.find((s) => s.id === id)?.type ?? "message"].label)} onPick={(id) => (select(id), show(id))} />
+              ) : (
+                <span className="pointer-events-none hidden items-center gap-1.5 rounded-full border border-line bg-bg/90 px-3 py-1 text-[11px] whitespace-nowrap text-muted shadow-soft backdrop-blur xl:flex">
+                  <MousePointer2 size={12} /> Drag from a dot to connect
+                </span>
+              )}
             </Panel>
           </ReactFlow>
         </div>
 
-        <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-bg">
+        <aside
+          className={cx(
+            "flex w-full shrink-0 flex-col border-t border-line bg-bg md:h-auto md:w-[340px] md:border-t-0 md:border-l",
+            tab === "test" || selected ? "h-[56%]" : "h-auto",
+          )}
+        >
           <div className="px-4 pt-2">
             <Tabs
               value={tab}
@@ -351,9 +425,9 @@ function Editor({ initial, agents, onChange }: { initial: Automation; agents: Ag
               ]}
             />
           </div>
-          <div className="min-h-0 flex-1 overflow-auto p-4">
+          <div className={cx("min-h-0 flex-1 overflow-auto p-4", tab === "edit" && !selected && "hidden md:block")}>
             {tab === "test" ? (
-              <TestPanel key={initial.id} automation={current} agents={agents} />
+              <TestPanel key={initial.id} automation={current} agents={agents} onRan={setRan} />
             ) : !selected ? (
               <EmptyInspector onPick={() => select("trigger")} />
             ) : selected.type === "trigger" ? (
@@ -365,6 +439,7 @@ function Editor({ initial, agents, onChange }: { initial: Automation; agents: Ag
                 agents={agents}
                 edges={edges}
                 onChange={(p) => updateStep(selected.id, p)}
+                onCopy={() => copyNode(selected.id)}
                 onRemove={() => removeNode(selected.id)}
                 onRemoveOutput={(h) => removeOutput(selected.id, h)}
                 onAddAfter={(handle, type) => addNode(type, undefined, { node: selected.id, handle })}
@@ -411,6 +486,59 @@ function Palette({ onAdd }: { onAdd: (t: StepType) => void }) {
   );
 }
 
+/** Phones have no room for the palette, so steps are added from a menu. */
+function AddMenu({ onAdd }: { onAdd: (t: StepType) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative md:hidden">
+      <Button size="sm" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Plus size={14} /> Add step
+      </Button>
+      {open && (
+        <div className="nowheel absolute top-9 left-0 z-20 max-h-[50vh] w-56 overflow-auto rounded-xl border border-line bg-bg p-1 shadow-soft">
+          {STEP_ORDER.map((t) => (
+            <button key={t} onClick={() => (onAdd(t), setOpen(false))} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[13px] hover:bg-hover">
+              <NodeIcon type={t} size={24} />
+              {STEP_META[t].label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "2 things to fix": opens a list, and each line jumps to its step. */
+function ProblemList({ problems, nameOf, onPick }: { problems: Problem[]; nameOf: (id: string) => string; onPick: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const fixes = problems.filter((p) => p.level === "fix").length;
+  const n = fixes || problems.length;
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="flex items-center gap-1.5 rounded-full border border-line bg-bg px-3 py-1 text-xs font-medium text-warn shadow-soft hover:border-line-strong"
+      >
+        <TriangleAlert size={13} />
+        {fixes ? `${n} ${n === 1 ? "thing" : "things"} to fix` : `${n} ${n === 1 ? "note" : "notes"}`}
+      </button>
+      {open && (
+        <ul className="nowheel absolute top-8 left-0 z-20 max-h-[40vh] w-72 space-y-0.5 overflow-auto rounded-xl border border-line bg-bg p-1 shadow-soft">
+          {problems.map((p) => (
+            <li key={p.node + p.text}>
+              <button onClick={() => (onPick(p.node), setOpen(false))} className="w-full rounded-lg px-2.5 py-2 text-left text-xs hover:bg-hover">
+                <span className="font-medium">{nameOf(p.node)}</span>
+                <span className="mt-0.5 block text-muted">{p.text}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 // ---------- Right: inspectors ----------
 
 function EmptyInspector({ onPick }: { onPick: () => void }) {
@@ -431,7 +559,7 @@ function EmptyInspector({ onPick }: { onPick: () => void }) {
   );
 }
 
-function InspectorHeader({ type, title, onRemove }: { type: StepType | "trigger"; title: string; onRemove?: () => void }) {
+function InspectorHeader({ type, title, onCopy, onRemove }: { type: StepType | "trigger"; title: string; onCopy?: () => void; onRemove?: () => void }) {
   return (
     <div className="mb-4 flex items-center gap-3">
       <NodeIcon type={type} size={36} />
@@ -439,6 +567,11 @@ function InspectorHeader({ type, title, onRemove }: { type: StepType | "trigger"
         <p className="font-semibold">{title}</p>
         <p className="text-xs text-muted">{type === "trigger" ? "When this automation starts" : STEP_META[type].blurb}</p>
       </div>
+      {onCopy && (
+        <button onClick={onCopy} title="Duplicate step" aria-label="Duplicate step" className="rounded-md p-1.5 text-faint hover:bg-hover hover:text-text">
+          <CopyPlus size={16} />
+        </button>
+      )}
       {onRemove && (
         <button onClick={onRemove} title="Delete node" aria-label="Delete node" className="rounded-md p-1.5 text-faint hover:bg-danger-soft hover:text-danger">
           <Trash2 size={16} />
@@ -450,11 +583,37 @@ function InspectorHeader({ type, title, onRemove }: { type: StepType | "trigger"
 
 const label = "mb-1.5 block text-[13px] font-medium";
 
+function InspectorProblems({ id }: { id: string }) {
+  const problems = useContext(CanvasCtx).problems.get(id) ?? [];
+  return problems.map((p) => (
+    <p key={p.text} className="flex gap-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-warn">
+      <TriangleAlert size={14} className="mt-px shrink-0" />
+      {p.text}
+    </p>
+  ));
+}
+
+/** Buttons that add {name} and saved answers to the end of a text. */
+function Placeholders({ text, onChange }: { text: string; onChange: (text: string) => void }) {
+  const { saved } = useContext(CanvasCtx);
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-muted">
+      Add
+      {["first name", "email", ...saved].map((k) => (
+        <button key={k} onClick={() => onChange(`${text}${text && !/\s$/.test(text) ? " " : ""}{${k}}`)} className="rounded-md bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-text hover:bg-hover">
+          {`{${k}}`}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function TriggerInspector({ data, onChange }: { data: TriggerData; onChange: (p: Partial<TriggerData>) => void }) {
   const [keywords, setKeywords] = useState(data.keywords.join(", "));
   return (
     <div className="space-y-4">
       <InspectorHeader type="trigger" title="Trigger" />
+      <InspectorProblems id="trigger" />
       <div>
         <span className={label}>When someone…</span>
         <div className="grid grid-cols-2 gap-2">
@@ -529,6 +688,7 @@ function StepInspector({
   agents,
   edges,
   onChange,
+  onCopy,
   onRemove,
   onRemoveOutput,
   onAddAfter,
@@ -537,6 +697,7 @@ function StepInspector({
   agents: AgentWithStats[];
   edges: Edge[];
   onChange: (p: Partial<Step>) => void;
+  onCopy: () => void;
   onRemove: () => void;
   onRemoveOutput: (handle: string) => void;
   onAddAfter: (handle: string, type: StepType) => void;
@@ -544,7 +705,8 @@ function StepInspector({
   const outs = outputsOf(step);
   return (
     <div className="space-y-4">
-      <InspectorHeader type={step.type} title={STEP_META[step.type].label} onRemove={onRemove} />
+      <InspectorHeader type={step.type} title={STEP_META[step.type].label} onCopy={onCopy} onRemove={onRemove} />
+      <InspectorProblems id={step.id} />
       <StepFields step={step} agents={agents} onChange={onChange} onRemoveOutput={onRemoveOutput} />
       {outs.length > 0 && (
         <div className="space-y-1.5 border-t border-line pt-4">
@@ -627,6 +789,7 @@ function StepFields({
               Message
             </label>
             <Textarea id="msg" rows={4} value={step.text} placeholder="Write the DM…" onChange={(e) => onChange({ text: e.target.value })} />
+            <Placeholders text={step.text} onChange={(text) => onChange({ text })} />
           </div>
           <div>
             <label className={label} htmlFor="lnk">
@@ -644,6 +807,7 @@ function StepFields({
               Question
             </label>
             <Textarea id="q" rows={2} value={step.question} onChange={(e) => onChange({ question: e.target.value })} />
+            <Placeholders text={step.question} onChange={(question) => onChange({ question })} />
           </div>
           <div>
             <span className={label}>Save the answer as</span>
@@ -660,6 +824,7 @@ function StepFields({
               Question
             </label>
             <Textarea id="cq" rows={2} value={step.question} onChange={(e) => onChange({ question: e.target.value })} />
+            <Placeholders text={step.question} onChange={(question) => onChange({ question })} />
           </div>
           <div>
             <span className={label}>Buttons</span>
@@ -762,6 +927,7 @@ function StepFields({
               <span className="block text-xs text-muted">Turns this into a follow-up: a nudge for leads who went quiet. If they reply first, the rest is cancelled.</span>
             </span>
           </label>
+          <p className="text-xs text-muted">Instagram, Messenger and WhatsApp only deliver messages within 24 hours of the person&apos;s last one.</p>
           <p className="text-xs text-muted">In the Test tab, waits are skipped so you can see the whole flow right away.</p>
         </>
       );

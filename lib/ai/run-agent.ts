@@ -9,6 +9,8 @@ import { KNOWLEDGE_LIMITS } from "../knowledge/types";
 import type { Agent, Booking, Contact, Conversation, Db, Stage } from "../types";
 import { STAGES } from "../types";
 import { demoBooking, demoReply } from "./demo";
+import { aiErrorText } from "./errors";
+import { callExternalAgent, externalRequest } from "./external";
 import { buildInstructions } from "./prompt";
 import { languageModel } from "./providers";
 
@@ -50,6 +52,9 @@ function history(convo: Conversation): ModelMessage[] {
     );
 }
 
+/** How long one reply may take. Without a limit, a provider that hangs would leave the customer waiting forever. */
+const REPLY_TIMEOUT = { totalMs: 90_000, stepMs: 60_000 };
+
 /** Is this agent connected to a real model, or running in demo mode? */
 export function agentIsLive(db: Pick<Db, "providers">, agent: Agent) {
   return Boolean(agent.providerId && agent.model && db.providers.some((p) => p.id === agent.providerId));
@@ -74,6 +79,15 @@ export async function runAgent(
     return booked ?? demoReply(agent, db.settings, convo, mode);
   }
 
+  if (provider.kind === "webhook") {
+    try {
+      const r = await callExternalAgent(provider, externalRequest(agent, db.settings, convo, mode, contact, booking.calendar === "dry" || Boolean(booking.test)));
+      return { ...r, demo: false };
+    } catch (err) {
+      return { text: "", handoff: true, demo: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   // Knowledge library: the passages that best match the customer's last two messages.
   const query = convo.messages.filter((m) => m.author === "customer").slice(-2).map((m) => m.text).join(" ");
   const passages = searchKnowledge(query, { agentId: agent.id });
@@ -90,6 +104,7 @@ export async function runAgent(
       instructions: buildInstructions(agent, db.settings, convo, mode, contact, passages, languages),
       messages: history(convo),
       maxRetries: 1,
+      timeout: REPLY_TIMEOUT,
       ...(mode === "reply" && {
         stopWhen: isStepCount(6),
         tools: {
@@ -185,6 +200,6 @@ export async function runAgent(
     if (used.length) result.sources = sourcesOf(used);
     return result;
   } catch (err) {
-    return { text: "", handoff: true, demo: false, error: err instanceof Error ? err.message : String(err) };
+    return { text: "", handoff: true, demo: false, error: aiErrorText(err) };
   }
 }

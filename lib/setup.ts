@@ -1,7 +1,9 @@
+import { agentIsLive } from "./ai/run-agent";
 import { passwordEnabled } from "./auth";
 import { googleReady } from "./booking/calendar";
 import { backupDb, updateDb } from "./store";
 import type { Db } from "./types";
+import { META_CHANNELS } from "./types";
 
 // The "Get started" checklist: what a new owner still has to do, worked out from the data itself.
 
@@ -21,11 +23,11 @@ export function setupStatus(db: Db, knowledgeSources: number) {
     {
       id: "ai",
       title: "Connect your AI",
-      body: "Paste an OpenAI, Anthropic, OpenRouter or DeepSeek key. Until then, agents run in a simple demo mode.",
-      href: "/settings",
-      action: "Add AI key",
-      done: db.providers.length > 0,
-      optional: true,
+      body: "Paste an OpenAI, Anthropic, OpenRouter or DeepSeek key, or connect an agent you built yourself. Until then, agents only give simple demo replies.",
+      href: "/settings#ai",
+      action: "Connect AI",
+      // A saved key alone changes nothing: an agent that's switched on has to use it.
+      done: db.agents.some((a) => a.enabled && agentIsLive(db, a)),
     },
     {
       id: "test",
@@ -37,11 +39,11 @@ export function setupStatus(db: Db, knowledgeSources: number) {
     },
     {
       id: "website",
-      title: "Add the chat to your website",
-      body: "Copy one line of code into your site. Visitors chat with your agents right away.",
+      title: "Go live where your customers write",
+      body: "Connect Instagram, Messenger or WhatsApp, or add the chat to your website with one line of code.",
       href: "/channels",
-      action: "Get the code",
-      done: db.conversations.some((c) => c.channel === "website" && c.visitorId),
+      action: "Connect a channel",
+      done: META_CHANNELS.some((c) => db.channels[c]) || db.conversations.some((c) => c.channel === "website" && c.visitorId),
     },
     {
       id: "knowledge",

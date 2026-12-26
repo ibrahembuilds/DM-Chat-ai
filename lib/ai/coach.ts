@@ -1,6 +1,6 @@
-import { generateText, Output } from "ai";
 import { z } from "zod";
 import type { Agent, Db } from "../types";
+import { generateJson } from "./json";
 import { languageModel } from "./providers";
 
 // The coach reads an agent's recent chats and suggests concrete edits to its instructions or knowledge.
@@ -29,27 +29,32 @@ function transcripts(db: Db, agent: Agent) {
 
 export async function coachAgent(db: Db, agent: Agent): Promise<CoachReport> {
   const chats = transcripts(db, agent);
-  const provider = db.providers.find((p) => p.id === agent.providerId);
-  if (!provider || !agent.model) return demoCoach(agent, chats);
+  // "My own agent" can't review chats: then the builder's model does it, if there is one.
+  const own = db.providers.find((p) => p.id === agent.providerId);
+  const { providerId, model: builderModel } = db.settings.assistant;
+  const provider = own?.kind === "webhook" ? db.providers.find((p) => p.id === providerId && p.kind !== "webhook") : own;
+  const model = own?.kind === "webhook" ? builderModel : agent.model;
+  if (!provider || !model) return demoCoach(agent, chats);
 
   const text = chats
     .map((c) => `--- Chat with ${c.customer} (stage: ${c.stage}, status: ${c.status})\n` + c.messages.map((m) => `${m.author}: ${m.text}`).join("\n"))
     .join("\n\n");
 
-  const { output } = await generateText({
-    model: languageModel(provider, agent.model),
-    output: Output.object({ schema: CoachSchema }),
+  const about = [
+    `Agent: ${agent.name} (${agent.role}). Goal: ${agent.goal}`,
+    `Current instructions:\n${agent.instructions}`,
+    `Current knowledge:\n${agent.knowledge || "(empty)"}`,
+    `Shared business info:\n${db.settings.businessInfo}`,
+    `Recent chats:\n${text || "(no chats yet)"}`,
+  ].join("\n\n");
+  const output = await generateJson({
+    model: languageModel(provider, model),
+    schema: CoachSchema,
     instructions:
       "You coach AI agents that answer customer DMs for a small business. Review the chats and suggest at most 5 specific, high-impact edits. " +
       "Prefer adding missing facts to knowledge (questions it couldn't answer, handoffs) and fixing tone or process problems in instructions. " +
       "Only suggest facts the business clearly stated in the chats; otherwise write a placeholder like '[your answer here]'.",
-    prompt: [
-      `Agent: ${agent.name} (${agent.role}). Goal: ${agent.goal}`,
-      `Current instructions:\n${agent.instructions}`,
-      `Current knowledge:\n${agent.knowledge || "(empty)"}`,
-      `Shared business info:\n${db.settings.businessInfo}`,
-      `Recent chats:\n${text || "(no chats yet)"}`,
-    ].join("\n\n"),
+    messages: [{ role: "user", content: about }],
   });
   return { ...output, demo: false, chatsReviewed: chats.length };
 }

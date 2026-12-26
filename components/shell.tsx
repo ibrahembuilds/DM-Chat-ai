@@ -2,11 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useSyncExternalStore, type ReactNode } from "react";
-import { BookOpen, Bot, CalendarDays, ChartColumn, Inbox, Mail, Radio, Rocket, Settings, UsersRound, Workflow, type LucideIcon } from "lucide-react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { BookOpen, Bot, CalendarDays, ChartColumn, Inbox, Mail, Menu, Radio, Rocket, Settings, UsersRound, Workflow, type LucideIcon } from "lucide-react";
 import { usePoll } from "@/lib/client";
 import type { SetupStatus } from "@/lib/setup";
-import { Logo, cx } from "./ui";
+import { Drawer, Logo, cx } from "./ui";
+
+/** What phones show in the bottom bar. Everything else is behind "More". */
+const PHONE = ["/start", "/", "/agents", "/automations", "/channels"];
 
 const NAV: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/", label: "Inbox", icon: Inbox },
@@ -59,6 +62,9 @@ export function Shell({ children }: { children: ReactNode }) {
   // "Get started" sits on top until the owner hides the guide.
   const { data: setup } = usePoll<SetupStatus>("/api/setup", 5000);
   const nav = setup && !setup.dismissed ? [{ href: "/start", label: "Get started", icon: Rocket }, ...NAV] : NAV;
+  const [more, setMore] = useState(false);
+  const bar = nav.filter((n) => PHONE.includes(n.href));
+  const rest = nav.filter((n) => !PHONE.includes(n.href));
   const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
 
   return (
@@ -104,21 +110,50 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <main className="min-h-0 min-w-0 flex-1 overflow-auto">{children}</main>
 
-      {/* Mobile bottom bar */}
-      <nav aria-label="Main" className="flex shrink-0 justify-between overflow-x-auto border-t border-line bg-panel px-1 py-1.5 md:hidden">
-        {nav.map((n) => (
+      {/* Phones: the main screens in a bar, the rest behind "More" */}
+      <nav aria-label="Main" className="flex shrink-0 border-t border-line bg-panel px-1 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden">
+        {bar.map((n) => (
           <Link
             key={n.href}
             href={n.href}
             aria-current={isActive(n.href) ? "page" : undefined}
-            className={cx("relative flex shrink-0 flex-col items-center gap-0.5 px-2 py-1 text-[10px]", isActive(n.href) ? "text-text" : "text-muted")}
+            className={cx("relative flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[11px]", isActive(n.href) ? "font-medium text-text" : "text-muted")}
           >
             <n.icon size={19} strokeWidth={1.8} />
-            {n.label}
-            {n.href === "/" && needsYou > 0 && <span className="absolute top-0 right-1 h-2 w-2 rounded-full bg-danger" />}
+            {n.href === "/start" ? "Start" : n.href === "/automations" ? "Automate" : n.label}
+            {n.href === "/" && needsYou > 0 && <span className="absolute top-1 left-1/2 ml-2 h-2 w-2 rounded-full bg-danger" aria-label={`${needsYou} need you`} />}
           </Link>
         ))}
+        <button
+          onClick={() => setMore(true)}
+          aria-expanded={more}
+          className={cx("flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[11px]", rest.some((n) => isActive(n.href)) ? "font-medium text-text" : "text-muted")}
+        >
+          <Menu size={19} strokeWidth={1.8} />
+          More
+        </button>
       </nav>
+      {more && (
+        <Drawer title="More" onClose={() => setMore(false)}>
+          <nav aria-label="More" className="space-y-1">
+            {rest.map((n) => (
+              <Link
+                key={n.href}
+                href={n.href}
+                onClick={() => setMore(false)}
+                aria-current={isActive(n.href) ? "page" : undefined}
+                className={cx("flex items-center gap-3 rounded-lg px-3 py-3 text-[15px] font-medium", isActive(n.href) ? "bg-hover" : "hover:bg-hover")}
+              >
+                <n.icon size={18} strokeWidth={1.8} className="text-muted" />
+                {n.label}
+              </Link>
+            ))}
+          </nav>
+          <div className="mt-4 border-t border-line pt-4">
+            <ThemeToggle />
+          </div>
+        </Drawer>
+      )}
     </div>
   );
 }

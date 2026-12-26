@@ -1,6 +1,8 @@
 // All shared data shapes live here. Start reading the codebase from this file.
 
 export type Channel = "instagram" | "messenger" | "whatsapp" | "website" | "email";
+/** Channels that run through Meta: one webhook, one way of sending (lib/channels). */
+export type MetaChannel = "instagram" | "messenger" | "whatsapp";
 export type Trigger = "comment" | "dm" | "story_reply" | "mention";
 export type Status = "agent" | "needs_you" | "done";
 export type Stage = "new" | "qualified" | "booked" | "won" | "lost";
@@ -9,7 +11,8 @@ export type Tone = "friendly" | "professional" | "playful";
 
 // ---------- AI providers (bring your own key) ----------
 
-export type ProviderKind = "openai" | "anthropic" | "openrouter" | "deepseek" | "compatible";
+/** "webhook" = an agent you built yourself (n8n, Make, your own code) that answers over a URL. See lib/ai/external.ts. */
+export type ProviderKind = "openai" | "anthropic" | "openrouter" | "deepseek" | "compatible" | "webhook";
 
 export interface Provider {
   id: string;
@@ -17,7 +20,7 @@ export interface Provider {
   name: string;
   /** Stored on your own machine in .data/db.json. Never sent back to the browser. */
   apiKey: string;
-  /** Only for "compatible" (Ollama, Groq, Together, LM Studio…). */
+  /** "compatible": the server's base URL (Ollama, Groq, LM Studio…). "webhook": your agent's URL. */
   baseURL?: string;
 }
 
@@ -56,6 +59,8 @@ export interface Contact {
   name: string;
   /** The person's handle on each channel, e.g. { instagram: "jess.lifts" }. */
   handles: Partial<Record<Channel, string>>;
+  /** Their id on Instagram, Messenger or WhatsApp. Unlike a handle or a name, it never changes. */
+  externalIds?: Partial<Record<MetaChannel, string>>;
   email: string;
   phone: string;
   tags: string[];
@@ -95,8 +100,37 @@ export interface Message {
   /** Email chats: Gmail's id once this reply was emailed, or why it couldn't be. */
   emailId?: string;
   emailError?: string;
+  /** Instagram, Messenger, WhatsApp: the platform's id once the message was sent or received, or why it couldn't be sent. */
+  externalId?: string;
+  deliveryError?: string;
+  /** WhatsApp reports how far a message got. */
+  receipt?: "delivered" | "read";
+  /** Photos, voice messages and files the customer sent. The link is Meta's own and stops working after a while. */
+  attachments?: Attachment[];
   /** A call booked in this chat, shown as a card. */
   booking?: { id: string; start: string; end: string; meetUrl?: string; status: Booking["status"] };
+}
+
+/** "My own agent" has no model to pick: the agent behind the URL decides everything itself. */
+export const OWN_AGENT_MODEL = "own-agent";
+
+export interface Attachment {
+  kind: "photo" | "video" | "audio" | "file" | "sticker" | "location" | "post" | "story";
+  url?: string;
+}
+
+/** Who a chat reaches on Instagram, Messenger or WhatsApp. Chats without this (tests, website) are never sent to Meta. */
+export interface ExternalChat {
+  userId: string;
+  /** WhatsApp: missing when the customer hides their number behind a username. */
+  phone?: string;
+  /** When they last sent a direct message. Meta lets a business reply for 24 hours after it. */
+  lastDmAt?: string;
+  /** A comment we haven't answered yet. Meta allows one private message per comment, within 7 days. */
+  commentId?: string;
+  commentAt?: string;
+  /** The last few messages we sent, to tell them apart from ones you write in the Instagram or Messenger app. */
+  sent?: { id: string; text: string }[];
 }
 
 export interface Conversation {
@@ -118,6 +152,8 @@ export interface Conversation {
   messages: Message[];
   /** Email chats: the Gmail thread replies go into. */
   email?: { threadId: string; subject: string; lastMessageId: string; references: string };
+  /** Real Instagram, Messenger and WhatsApp chats. */
+  external?: ExternalChat;
 }
 
 // ---------- Automations (flows) ----------
@@ -190,6 +226,8 @@ export interface FlowState {
   resumeAt?: string;
   /** Booking nodes: the time they tapped, while we wait for their email. */
   pick?: string;
+  /** Wait nodes: the steps that already ran since the customer last wrote, so a loop can't message them forever. */
+  passed?: string[];
 }
 
 // ---------- Settings + database ----------
@@ -290,6 +328,64 @@ export interface Booking {
   cancelledAt?: string;
   /** When the customer picked a new time: the booking that replaced this one. */
   movedTo?: string;
+}
+
+// ---------- Instagram, Messenger, WhatsApp ----------
+
+/** One connected account. The token and secret stay on the server: the browser gets publicChannels() only. */
+export interface MetaConnection {
+  accessToken: string;
+  /** Proves that incoming webhooks really come from Meta. */
+  appSecret: string;
+  /** Instagram apps have a second secret ("Instagram app secret"). Kept too, so either one can prove a message is from Meta. */
+  instagramSecret?: string;
+  /** Instagram account id, Facebook Page id, or WhatsApp phone number id. */
+  accountId: string;
+  /** WhatsApp Business Account id. */
+  businessId?: string;
+  /** "@handle", Page name or phone number, as Meta reports it. */
+  name: string;
+  connectedAt: string;
+  /** Has Meta agreed to send us this account's messages? If not, why. */
+  subscribed: boolean;
+  subscribeError?: string;
+  /** Instagram tokens last 60 days: when to renew this one, and when it stops working. */
+  refreshAt?: string;
+  expiresAt?: string;
+  lastEventAt?: string;
+  /** Set when Meta refuses our token or messages arrive for another account. */
+  error?: string;
+}
+
+export interface ChannelsConfig {
+  /** You paste this into the Meta app, so Meta can check the webhook address is yours. */
+  verifyToken: string;
+  /** When Meta last checked the webhook address. */
+  verifiedAt?: string;
+  instagram: MetaConnection | null;
+  messenger: MetaConnection | null;
+  whatsapp: MetaConnection | null;
+}
+
+/** Something that happened on Meta, saved before it's handled so a restart never loses a customer's message. */
+export interface InboundEvent {
+  /** Meta's message or comment id. Meta can send the same one twice. */
+  id: string;
+  channel: MetaChannel;
+  /** The business account it was sent to. */
+  accountId: string;
+  /** "echo" = you answered from the Instagram or Messenger app itself. */
+  kind: "message" | "echo";
+  trigger: Trigger;
+  userId: string;
+  phone?: string;
+  username?: string;
+  name?: string;
+  text: string;
+  attachments?: Attachment[];
+  commentId?: string;
+  at: string;
+  tries?: number;
 }
 
 // ---------- Email ----------
@@ -395,7 +491,7 @@ export interface Sequence {
 }
 
 export interface Db {
-  version: 6;
+  version: 7;
   settings: Settings;
   providers: Provider[];
   agents: Agent[];
@@ -412,11 +508,17 @@ export interface Db {
   secret: string;
   campaigns: Campaign[];
   sequences: Sequence[];
+  channels: ChannelsConfig;
+  /** Meta events waiting to be handled. Almost always empty. */
+  inbound: InboundEvent[];
 }
 
 // ---------- Labels ----------
 
 export const CHANNELS: Channel[] = ["instagram", "messenger", "whatsapp", "website", "email"];
+
+export const META_CHANNELS: MetaChannel[] = ["instagram", "messenger", "whatsapp"];
+export const isMeta = (c: Channel): c is MetaChannel => (META_CHANNELS as Channel[]).includes(c);
 
 export const CHANNEL_LABEL: Record<Channel, string> = {
   instagram: "Instagram",

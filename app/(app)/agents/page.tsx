@@ -4,12 +4,14 @@ import Link from "next/link";
 import { BookOpen } from "lucide-react";
 import { useState } from "react";
 import { Icon } from "@/components/shell";
+import { ModelField, useModels } from "@/components/ai/model-field";
 import { AGENT_HEX, AgentAvatar, Button, DemoNote, Empty, Field, Input, Select, Switch, Tabs, Textarea, cx } from "@/components/ui";
 import { count, type SourceRow } from "@/components/knowledge/shared";
 import { ROLE_TEMPLATES } from "@/lib/agents/templates";
+import { OWN_AGENT_MODEL } from "@/lib/types";
 import type { CoachReport, Suggestion } from "@/lib/ai/coach";
 import type { AgentResult } from "@/lib/ai/run-agent";
-import { api, errorText, useAgents, usePoll, type AgentWithStats } from "@/lib/client";
+import { api, errorText, plural, useAgents, usePoll, type AgentWithStats } from "@/lib/client";
 import type { Agent, AgentColor, AgentRole, PublicProvider, Stage, Tone } from "@/lib/types";
 import { STAGE_LABEL } from "@/lib/types";
 
@@ -28,15 +30,21 @@ export default function AgentsPage() {
   const { data: agents, refresh } = useAgents();
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const current = agents?.find((a) => a.id === selected) ?? (creating ? undefined : agents?.[0]);
 
   async function create(role: AgentRole) {
     const used = new Set(agents?.map((a) => a.color));
     const color = COLORS.find((c) => !used.has(c)) ?? "slate";
-    const a = await api<Agent>("/api/agents", { method: "POST", json: { role, color, name: ROLE_TEMPLATES[role].label } });
-    setCreating(false);
-    setSelected(a.id);
-    refresh();
+    setProblem(null);
+    try {
+      const a = await api<Agent>("/api/agents", { method: "POST", json: { role, color, name: ROLE_TEMPLATES[role].label } });
+      setCreating(false);
+      setSelected(a.id);
+      refresh();
+    } catch (e) {
+      setProblem(errorText(e));
+    }
   }
 
   return (
@@ -70,7 +78,7 @@ export default function AgentsPage() {
                     {!a.live && <span className="rounded bg-subtle px-1 text-[10px] font-medium text-muted uppercase">Demo</span>}
                   </span>
                   <span className="block truncate text-xs text-muted">
-                    {ROLE_TEMPLATES[a.role].label} · {a.stats.chats} chats · {a.stats.wins} {a.stats.wins === 1 ? "win" : "wins"}
+                    {ROLE_TEMPLATES[a.role].label} · {plural(a.stats.chats, "chat")} · {plural(a.stats.wins, "win")}
                   </span>
                 </span>
               </button>
@@ -80,6 +88,7 @@ export default function AgentsPage() {
       </aside>
 
       <section className="min-w-0 flex-1 overflow-auto">
+        {problem && <p className="px-6 pt-6 text-[13px] text-danger">{problem}</p>}
         {creating || (agents && agents.length === 0) ? (
           <NewAgent onPick={create} onCancel={agents?.length ? () => setCreating(false) : undefined} />
         ) : current ? (
@@ -118,14 +127,21 @@ function Editor({ agent, onSaved, onDeleted }: { agent: AgentWithStats; onSaved:
   const [draft, setDraft] = useState<Agent>(agent);
   const [tab, setTab] = useState<Tab>("setup");
   const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const dirty = JSON.stringify(strip(draft)) !== JSON.stringify(strip(agent));
   const set = (patch: Partial<Agent>) => setDraft((d) => ({ ...d, ...patch }));
 
   async function save(next = draft) {
     setSaving(true);
-    await api("/api/agents", { method: "POST", json: strip(next) });
-    setSaving(false);
-    onSaved();
+    setProblem(null);
+    try {
+      await api("/api/agents", { method: "POST", json: strip(next) });
+      onSaved();
+    } catch (e) {
+      setProblem(`Not saved: ${errorText(e)}`);
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -135,7 +151,8 @@ function Editor({ agent, onSaved, onDeleted }: { agent: AgentWithStats; onSaved:
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-xl font-semibold tracking-tight">{draft.name || "Untitled agent"}</h2>
           <p className="text-[13px] text-muted">
-            {ROLE_TEMPLATES[draft.role].label} · {agent.live ? "Live" : "Demo mode"} · {agent.stats.chats} chats · {agent.stats.handedOff} need you
+            {ROLE_TEMPLATES[draft.role].label} · {agent.live ? "Live" : "Demo mode"} · {plural(agent.stats.chats, "chat")}
+            {agent.stats.handedOff > 0 && ` · ${agent.stats.handedOff} ${agent.stats.handedOff === 1 ? "needs" : "need"} you`}
           </p>
         </div>
         <label className="flex items-center gap-2 text-[13px] text-muted">
@@ -182,7 +199,7 @@ function Editor({ agent, onSaved, onDeleted }: { agent: AgentWithStats; onSaved:
 
       {dirty && (
         <div className="fixed right-6 bottom-20 left-6 z-10 mx-auto flex max-w-md items-center gap-3 rounded-xl border border-line bg-bg px-4 py-2.5 shadow-soft md:bottom-6 md:left-[256px]">
-          <span className="text-[13px] text-muted">Unsaved changes</span>
+          <span className={cx("text-[13px]", problem ? "text-danger" : "text-muted")}>{problem ?? "Unsaved changes"}</span>
           <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setDraft(agent)}>
             Discard
           </Button>
@@ -303,8 +320,12 @@ function Setup({ draft, set, onDelete }: { draft: Agent; set: (p: Partial<Agent>
           variant="danger"
           onClick={async () => {
             if (!window.confirm(`Delete ${draft.name}? Its chats will be left without an agent.`)) return;
-            await api(`/api/agents?id=${draft.id}`, { method: "DELETE" });
-            onDelete();
+            try {
+              await api(`/api/agents?id=${draft.id}`, { method: "DELETE" });
+              onDelete();
+            } catch (e) {
+              window.alert(errorText(e));
+            }
           }}
         >
           Delete agent
@@ -319,7 +340,8 @@ function ModelTab({ draft, set }: { draft: Agent; set: (p: Partial<Agent>) => vo
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [testing, setTesting] = useState(false);
   const provider = data?.providers.find((p) => p.id === draft.providerId);
-  const suggestions = provider ? (data?.presets[provider.kind]?.models ?? []) : [];
+  const own = provider?.kind === "webhook";
+  const { models, loading } = useModels(own ? null : provider?.id, provider ? (data?.presets[provider.kind]?.models ?? []) : []);
 
   async function runTest() {
     setTesting(true);
@@ -338,20 +360,20 @@ function ModelTab({ draft, set }: { draft: Agent; set: (p: Partial<Agent>) => vo
       {data.providers.length === 0 && (
         <Empty title="No AI connected yet">
           This agent runs in demo mode.{" "}
-          <Link href="/settings" className="font-medium text-text underline">
-            Add your OpenAI, Anthropic, OpenRouter or DeepSeek key
+          <Link href="/settings#ai" className="font-medium text-text underline">
+            Connect OpenAI, Anthropic, OpenRouter, DeepSeek or your own agent
           </Link>{" "}
           to make it live.
         </Empty>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Provider" htmlFor="provider">
+        <Field label="AI" htmlFor="provider" hint={own ? "Your own agent decides what to say. The setup tab is sent along so it can use it." : undefined}>
           <Select
             id="provider"
             value={draft.providerId ?? ""}
             onChange={(e) => {
               const p = data.providers.find((x) => x.id === e.target.value);
-              set({ providerId: p?.id ?? null, model: p ? (data.presets[p.kind]?.models[0] ?? "") : "" });
+              set({ providerId: p?.id ?? null, model: !p ? "" : p.kind === "webhook" ? OWN_AGENT_MODEL : (data.presets[p.kind]?.models[0] ?? "") });
               setTest(null);
             }}
           >
@@ -363,14 +385,11 @@ function ModelTab({ draft, set }: { draft: Agent; set: (p: Partial<Agent>) => vo
             ))}
           </Select>
         </Field>
-        <Field label="Model" htmlFor="model" hint={provider ? "Pick a suggestion or type any model ID your provider supports." : undefined}>
-          <Input id="model" list="model-suggestions" value={draft.model} disabled={!provider} onChange={(e) => set({ model: e.target.value })} placeholder={provider ? "model-id" : "—"} />
-          <datalist id="model-suggestions">
-            {suggestions.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
-        </Field>
+        {!own && (
+          <Field label="Model" htmlFor="model" hint={provider ? "The models your key can use. Search, or type any model ID." : undefined}>
+            <ModelField id="model" value={draft.model} disabled={!provider} models={models} loading={loading} onChange={(model) => (set({ model }), setTest(null))} />
+          </Field>
+        )}
       </div>
       {provider && (
         <div className="flex items-center gap-3">
@@ -380,9 +399,7 @@ function ModelTab({ draft, set }: { draft: Agent; set: (p: Partial<Agent>) => vo
           {test && <span className={cx("text-[13px]", test.ok ? "text-ok" : "text-danger")}>{test.text}</span>}
         </div>
       )}
-      <p className="text-[13px] text-muted">
-        Tip: fast, cheap models (Haiku, Flash, DeepSeek) are great for DMs. Use a bigger model for sales agents that handle complex questions.
-      </p>
+      {!own && <p className="text-[13px] text-muted">Tip: small, fast models are great for DMs. Use a bigger one for sales agents that handle complex questions.</p>}
     </div>
   );
 }
@@ -404,7 +421,7 @@ function TestChat({ agent, dirty }: { agent: AgentWithStats; dirty: boolean }) {
         : ["What are your support hours?", "Can I get a refund?", "I want to talk to a person"];
 
   async function ask(q: string) {
-    if (!q.trim()) return;
+    if (!q.trim() || busy) return;
     const next = [...msgs, { from: "customer" as const, text: q.trim() }];
     setMsgs(next);
     setText("");

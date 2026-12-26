@@ -2,6 +2,7 @@ import { canReadMail, GoogleError, gmailGet } from "../booking/google";
 import { googleReady } from "../booking/calendar";
 import { textToHtml } from "../booking/email";
 import { processIncoming } from "../engine";
+import { withLock } from "../lock";
 import type { Conversation, Db } from "../types";
 import { sendEmail } from "./send";
 
@@ -161,7 +162,10 @@ export async function syncInbox(db: Db): Promise<number> {
 /** Emails every reply in this chat that hasn't gone out yet (agent, automation or you), in the same thread. */
 export async function deliverEmailReplies(db: Db, convo: Conversation) {
   if (convo.channel !== "email" || !convo.email) return;
-  const t = convo.email;
+  await withLock(`deliver:${convo.id}`, () => deliver(db, convo, convo.email!));
+}
+
+async function deliver(db: Db, convo: Conversation, t: NonNullable<Conversation["email"]>) {
   for (const m of convo.messages) {
     if (m.emailId || m.emailError || !["agent", "automation", "you"].includes(m.author)) continue;
     const text = [m.text, m.options?.length ? `Reply with one of these:\n${m.options.map((o) => `• ${o}`).join("\n")}` : ""].filter(Boolean).join("\n\n");

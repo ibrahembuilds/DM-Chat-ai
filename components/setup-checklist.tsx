@@ -50,8 +50,13 @@ export function SetupChecklist({ compact = false }: { compact?: boolean }) {
                   {s.optional && <span className="rounded bg-subtle px-1.5 py-0.5 text-[10px] font-medium text-muted uppercase">Optional</span>}
                 </span>
                 {!s.done && <span className="mt-0.5 block text-[13px] text-muted">{s.body}</span>}
+                {!s.done && compact && (
+                  <span className="mt-2 flex items-center gap-1 text-[13px] font-medium group-hover:underline">
+                    {s.action} <ArrowRight size={14} />
+                  </span>
+                )}
               </span>
-              {!s.done && (
+              {!s.done && !compact && (
                 <span className="hidden shrink-0 items-center gap-1 self-center text-[13px] font-medium text-muted group-hover:text-text sm:flex">
                   {s.action} <ArrowRight size={14} />
                 </span>
