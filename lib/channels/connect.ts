@@ -1,5 +1,6 @@
 import type { ChannelsConfig, Db, MetaChannel, MetaConnection } from "../types";
 import { META_CHANNELS } from "../types";
+import { callsToday, quietMinutes } from "./composio-pace";
 import { graph, MetaError, secretProof } from "./graph";
 
 // Connecting an Instagram account, a Facebook Page or a WhatsApp number: checks the token and the app secret with
@@ -108,6 +109,7 @@ export async function refreshInstagram(db: Db, now = Date.now()) {
 
 /** Stops Meta from sending us this account's messages. The owner is disconnecting, so problems don't matter. */
 export async function unsubscribe(channel: MetaChannel, c: MetaConnection) {
+  if (c.composio) return; // nothing to undo: we just stop looking
   await graph(channel, `${channel === "whatsapp" ? c.businessId : c.accountId}/subscribed_apps`, c.accessToken, { method: "DELETE", timeoutMs: 6000 }).catch(() => undefined);
 }
 
@@ -125,7 +127,19 @@ export function publicChannels(db: Db, origin: string) {
     const c = db.channels[channel];
     if (!c) return null;
     const { name, accountId, connectedAt, subscribed, subscribeError, expiresAt, lastEventAt, error } = c;
-    return { name, accountId, connectedAt, subscribed, subscribeError: subscribeError ?? null, expiresAt: expiresAt ?? null, lastEventAt: lastEventAt ?? null, error: error ?? null, tokenHint: `••••${c.accessToken.slice(-4)}` };
+    return {
+      name,
+      accountId,
+      connectedAt,
+      subscribed,
+      subscribeError: subscribeError ?? null,
+      expiresAt: expiresAt ?? null,
+      lastEventAt: lastEventAt ?? null,
+      error: error ?? null,
+      tokenHint: `••••${(c.composio?.key ?? c.accessToken).slice(-4)}`,
+      /** Connected through Composio: how often we look for messages, and what that costs. Never the key. */
+      composio: c.composio ? { monthlyCalls: c.composio.monthlyCalls, callsToday: callsToday(c.composio), quietMinutes: quietMinutes(c.composio), okAt: c.composio.okAt } : null,
+    };
   };
   const refused = g.__dmaichatRefusedAt;
   return {

@@ -1,23 +1,26 @@
 "use client";
 
-import { CircleAlert, CircleCheck, ExternalLink, LoaderCircle } from "lucide-react";
+import { ChevronRight, CircleAlert, ExternalLink, LoaderCircle } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { ChannelBadge } from "@/components/logos";
 import { Button, CopyLine, Drawer, Field, Input, cx } from "@/components/ui";
 import type { PublicChannels, PublicConnection } from "@/lib/channels/connect";
 import { api, errorText, timeAgo } from "@/lib/client";
 import { CHANNEL_LABEL, type MetaChannel } from "@/lib/types";
+import { ComposioSetup } from "./composio-setup";
+import { Step } from "./step";
 
-// Connecting Instagram, Messenger or WhatsApp, in the order Meta wants it: keys first, then the webhook, then a test.
-// Menu names are the ones in Meta's own docs (developers.facebook.com, Graph API v27).
+// Connecting Instagram, Messenger or WhatsApp with the owner's own Meta app, in the order Meta wants it: keys first, then the webhook, then a test.
+// Instagram can also go through Composio (composio-setup.tsx). Menu names are the ones in Meta's own docs (developers.facebook.com, Graph API v27).
 
 type Tone = "ok" | "warn" | "danger" | "off";
 
 /** One line about where a connection stands. Only says "Live" once a real message has arrived. */
 export function metaStatus(c: PublicConnection | null, data: Pick<PublicChannels, "verifiedAt" | "reachable">): { tone: Tone; text: string } {
   if (!c) return { tone: "off", text: "Not connected" };
-  if (c.error) return { tone: "danger", text: "Needs a new token" };
+  if (c.error) return { tone: "danger", text: c.composio ? "Needs your attention" : "Needs a new token" };
   if (c.lastEventAt) return { tone: "ok", text: `Live · last message ${timeAgo(c.lastEventAt) === "now" ? "just now" : `${timeAgo(c.lastEventAt)} ago`}` };
+  if (c.composio) return { tone: "warn", text: "Connected. Waiting for the first message" };
   if (!data.reachable) return { tone: "warn", text: "Connected, but Meta can't reach this app yet" };
   if (!c.subscribed || !data.verifiedAt) return { tone: "warn", text: "One step left: the webhook" };
   return { tone: "warn", text: "Waiting for the first message" };
@@ -78,117 +81,144 @@ const GUIDE: Record<MetaChannel, Guide> = {
   },
 };
 
+type Way = "composio" | "meta";
+
 export function MetaDrawer({ channel, data, onData, onClose }: { channel: MetaChannel; data: PublicChannels; onData: (d: PublicChannels) => void; onClose: () => void }) {
   const c = data[channel];
-  const guide = GUIDE[channel];
-  const [replacing, setReplacing] = useState(false);
   const label = CHANNEL_LABEL[channel];
   const status = metaStatus(c, data);
-  const showForm = !c || replacing || Boolean(c.error);
+  // Instagram can be connected in two ways. The others always need a Meta app.
+  const [picked, setPicked] = useState<Way | null>(null);
+  const way: Way | null = picked ?? (c?.composio ? "composio" : c || channel !== "instagram" ? "meta" : null);
+  const intro = way === null ? "Two ways to do it." : way === "composio" ? "Three steps, with the Instagram you connected in Composio." : "Four steps. You need a Meta app for this.";
 
   return (
-    <Drawer title={c ? label : `Connect ${label}`} description={<span className={cx(c && TONE[status.tone])}>{c ? `${c.name} · ${status.text}` : "Four steps. You need a Meta app for this."}</span>} icon={<ChannelBadge channel={channel} size={36} />} onClose={onClose}>
-      <ol className="space-y-7">
-        <Step n={1} title={showForm ? "Paste the keys from your Meta app" : `Connected to ${c!.name}`} state={showForm ? (c?.error ? "problem" : "now") : "done"}>
-          {c?.error && <p className="text-[13px] text-danger">{c.error} Paste a new one below.</p>}
-          {showForm ? (
-            <>
-              <p className="text-[13px] text-muted">
-                {guide.before}{" "}
-                <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-text underline">
-                  Open your Meta apps <ExternalLink size={12} />
-                </a>
-              </p>
-              <KeysForm
-                channel={channel}
-                guide={guide}
-                onCancel={replacing ? () => setReplacing(false) : undefined}
-                onSaved={(d) => {
-                  setReplacing(false);
-                  onData(d);
-                }}
-              />
-            </>
-          ) : (
-            <Connected channel={channel} c={c!} onData={onData} onReplace={() => setReplacing(true)} />
+    <Drawer title={c ? label : `Connect ${label}`} description={<span className={cx(c && TONE[status.tone])}>{c ? `${c.name} · ${status.text}` : intro}</span>} icon={<ChannelBadge channel={channel} size={36} />} onClose={onClose}>
+      {way === null ? (
+        <PickWay onPick={setPicked} />
+      ) : way === "composio" ? (
+        <ComposioSetup c={c?.composio ? c : null} data={data} onData={onData} onSwitch={() => setPicked("meta")} />
+      ) : (
+        <>
+          <MetaSetup channel={channel} c={c?.composio ? null : c} data={data} onData={onData} />
+          {channel === "instagram" && (
+            <button type="button" onClick={() => setPicked("composio")} className="mt-7 text-[13px] font-medium underline underline-offset-2">
+              Connect through Composio instead
+            </button>
           )}
-        </Step>
-
-        <Step n={2} title="Tell Meta where to send messages" state={c?.lastEventAt || data.verifiedAt ? "done" : c ? "now" : "later"}>
-          {!data.reachable && (
-            <p className="flex gap-2 rounded-lg bg-panel px-3 py-2 text-[13px] text-warn">
-              <CircleAlert size={15} className="mt-0.5 shrink-0" />
-              Meta can only reach a public https address, and this app is open on a local one. Put it online first (README → Put it online), then open this page there.
-            </p>
-          )}
-          <p className="text-[13px] text-muted">
-            In your Meta app, open <b className="font-medium text-text">{guide.webhookAt}</b>, paste these two and click Verify and save.
-          </p>
-          <div className="space-y-2">
-            <p className="text-xs font-medium">Callback URL</p>
-            <CopyLine value={data.webhookUrl} label="callback URL" />
-            <p className="pt-1 text-xs font-medium">Verify token</p>
-            <CopyLine value={data.verifyToken} label="verify token" />
-          </div>
-          <p className="text-[13px] text-muted">
-            Then subscribe to:{" "}
-            {guide.events.map((f, i) => (
-              <span key={f}>
-                {i > 0 && ", "}
-                <code className="font-mono text-xs text-text">{f}</code>
-              </span>
-            ))}
-            .
-          </p>
-          {data.verifiedAt && <p className="text-[13px] text-ok">Meta checked this address {timeAgo(data.verifiedAt) === "now" ? "just now" : `${timeAgo(data.verifiedAt)} ago`}.</p>}
-          {data.refusedAt && (!c?.lastEventAt || data.refusedAt > c.lastEventAt) && (
-            <p role="alert" className="text-[13px] text-danger">
-              A message arrived {timeAgo(data.refusedAt) === "now" ? "just now" : `${timeAgo(data.refusedAt)} ago`} but was refused, because its signature doesn&apos;t match your app secret. Check the secret in step 1.
-            </p>
-          )}
-        </Step>
-
-        <Step n={3} title="Send a test message" state={c?.lastEventAt ? "done" : c && data.verifiedAt ? "now" : "later"}>
-          <p className="text-[13px] text-muted">
-            {guide.test} It shows up in the Inbox within seconds.{" "}
-            {channel === "instagram" && "Nothing arrives? Publish your Meta app first: Meta sends real messages only to published apps."}
-            {channel === "messenger" && "Until Meta approves your app, only people with a role on it (App roles) can reach you this way."}
-          </p>
-          {c?.lastEventAt && <p className="text-[13px] text-ok">It works. Last message {timeAgo(c.lastEventAt) === "now" ? "just now" : `${timeAgo(c.lastEventAt)} ago`}.</p>}
-        </Step>
-
-        <Step n={4} title="Open it to all customers" state="later">
-          <p className="text-[13px] text-muted">
-            {channel === "whatsapp"
-              ? "Add your own phone number in WhatsApp → API Setup and publish the app. The test number only writes to people you add."
-              : channel === "instagram"
-                ? "Publish your Meta app. If it only serves your own Instagram account, Meta doesn't ask for App Review. Reacting to comments is the exception: that needs Advanced Access, which does."
-                : "Publish your Meta app and ask for Advanced Access in App Review. Meta sends messages from people without a role on your app only after that."}{" "}
-            You can answer people for 24 hours after their last message. Meta also asks you to tell people when they&apos;re talking to an automated assistant, and some places (California, Germany) require it by law.
-          </p>
-        </Step>
-      </ol>
+        </>
+      )}
     </Drawer>
   );
 }
 
-function Step({ n, title, state, children }: { n: number; title: string; state: "done" | "now" | "later" | "problem"; children: ReactNode }) {
+function PickWay({ onPick }: { onPick: (w: Way) => void }) {
+  const ways: { id: Way; title: string; text: string }[] = [
+    { id: "composio", title: "Through Composio", text: "Best if Instagram is already connected in your Composio account. Paste one key and you're done. Answers take a few minutes, and comments don't work." },
+    { id: "meta", title: "With your own Meta app", text: "Answers within seconds, and comments and buttons work too. Takes longer to set up: you create an app at Meta and publish it." },
+  ];
   return (
-    <li className="flex gap-3">
-      <span
-        aria-hidden
-        className={cx(
-          "grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-semibold",
-          state === "done" ? "text-ok" : state === "problem" ? "text-danger" : state === "now" ? "bg-primary text-primary-text" : "border border-line-strong text-muted",
+    <ul className="space-y-3">
+      {ways.map((w) => (
+        <li key={w.id}>
+          <button type="button" onClick={() => onPick(w.id)} className="flex w-full items-center gap-3 rounded-xl border border-line-strong p-4 text-left hover:bg-hover">
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{w.title}</span>
+              <span className="mt-1 block text-[13px] text-muted">{w.text}</span>
+            </span>
+            <ChevronRight size={16} className="shrink-0 text-muted" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function MetaSetup({ channel, c, data, onData }: { channel: MetaChannel; c: PublicConnection | null; data: PublicChannels; onData: (d: PublicChannels) => void }) {
+  const guide = GUIDE[channel];
+  const [replacing, setReplacing] = useState(false);
+  const showForm = !c || replacing || Boolean(c.error);
+  return (
+    <ol className="space-y-7">
+      <Step n={1} title={showForm ? "Paste the keys from your Meta app" : `Connected to ${c!.name}`} state={showForm ? (c?.error ? "problem" : "now") : "done"}>
+        {c?.error && <p className="text-[13px] text-danger">{c.error} Paste a new one below.</p>}
+        {showForm ? (
+          <>
+            <p className="text-[13px] text-muted">
+              {guide.before}{" "}
+              <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-text underline">
+                Open your Meta apps <ExternalLink size={12} />
+              </a>
+            </p>
+            <KeysForm
+              channel={channel}
+              guide={guide}
+              onCancel={replacing ? () => setReplacing(false) : undefined}
+              onSaved={(d) => {
+                setReplacing(false);
+                onData(d);
+              }}
+            />
+          </>
+        ) : (
+          <Connected channel={channel} c={c!} onData={onData} onReplace={() => setReplacing(true)} />
         )}
-      >
-        {state === "done" ? <CircleCheck size={22} /> : state === "problem" ? <CircleAlert size={22} /> : n}
-      </span>
-      <div className="min-w-0 flex-1 space-y-3">
-        <h3 className="pt-0.5 font-medium">{title}</h3>
-        {children}
-      </div>
-    </li>
+      </Step>
+
+      <Step n={2} title="Tell Meta where to send messages" state={c?.lastEventAt || data.verifiedAt ? "done" : c ? "now" : "later"}>
+        {!data.reachable && (
+          <p className="flex gap-2 rounded-lg bg-panel px-3 py-2 text-[13px] text-warn">
+            <CircleAlert size={15} className="mt-0.5 shrink-0" />
+            Meta can only reach a public https address, and this app is open on a local one. Put it online first (README → Put it online), then open this page there.
+          </p>
+        )}
+        <p className="text-[13px] text-muted">
+          In your Meta app, open <b className="font-medium text-text">{guide.webhookAt}</b>, paste these two and click Verify and save.
+        </p>
+        <div className="space-y-2">
+          <p className="text-xs font-medium">Callback URL</p>
+          <CopyLine value={data.webhookUrl} label="callback URL" />
+          <p className="pt-1 text-xs font-medium">Verify token</p>
+          <CopyLine value={data.verifyToken} label="verify token" />
+        </div>
+        <p className="text-[13px] text-muted">
+          Then subscribe to:{" "}
+          {guide.events.map((f, i) => (
+            <span key={f}>
+              {i > 0 && ", "}
+              <code className="font-mono text-xs text-text">{f}</code>
+            </span>
+          ))}
+          .
+        </p>
+        {data.verifiedAt && <p className="text-[13px] text-ok">Meta checked this address {timeAgo(data.verifiedAt) === "now" ? "just now" : `${timeAgo(data.verifiedAt)} ago`}.</p>}
+        {data.refusedAt && (!c?.lastEventAt || data.refusedAt > c.lastEventAt) && (
+          <p role="alert" className="text-[13px] text-danger">
+            A message arrived {timeAgo(data.refusedAt) === "now" ? "just now" : `${timeAgo(data.refusedAt)} ago`} but was refused, because its signature doesn&apos;t match your app secret. Check the secret in step 1.
+          </p>
+        )}
+      </Step>
+
+      <Step n={3} title="Send a test message" state={c?.lastEventAt ? "done" : c && data.verifiedAt ? "now" : "later"}>
+        <p className="text-[13px] text-muted">
+          {guide.test} It shows up in the Inbox within seconds.{" "}
+          {channel === "instagram" && "Nothing arrives? Publish your Meta app first: Meta sends real messages only to published apps."}
+          {channel === "messenger" && "Until Meta approves your app, only people with a role on it (App roles) can reach you this way."}
+        </p>
+        {c?.lastEventAt && <p className="text-[13px] text-ok">It works. Last message {timeAgo(c.lastEventAt) === "now" ? "just now" : `${timeAgo(c.lastEventAt)} ago`}.</p>}
+      </Step>
+
+      <Step n={4} title="Open it to all customers" state="later">
+        <p className="text-[13px] text-muted">
+          {channel === "whatsapp"
+            ? "Add your own phone number in WhatsApp → API Setup and publish the app. The test number only writes to people you add."
+            : channel === "instagram"
+              ? "Publish your Meta app. If it only serves your own Instagram account, Meta doesn't ask for App Review. Reacting to comments is the exception: that needs Advanced Access, which does."
+              : "Publish your Meta app and ask for Advanced Access in App Review. Meta sends messages from people without a role on your app only after that."}{" "}
+          You can answer people for 24 hours after their last message. Meta also asks you to tell people when they&apos;re talking to an automated assistant, and some places (California, Germany) require it by law.
+        </p>
+      </Step>
+    </ol>
   );
 }
 

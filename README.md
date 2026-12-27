@@ -179,13 +179,13 @@ can find their way around quickly.
 |---|---|
 | **Website** | Nothing. Copy one line of code from **Channels** to your site. |
 | **Email** | Gmail, connected in Settings (see [below](#booking-with-google-calendar-and-gmail)). |
-| **Instagram** | A professional account (Business or Creator) and a Meta app. |
+| **Instagram** | A professional account (Business or Creator), and either [Composio](#instagram-through-composio) (no Meta app) or a Meta app. |
 | **Messenger** | A Facebook Page and a Meta app. |
 | **WhatsApp** | A Meta app with a WhatsApp number (Meta gives you a test number). |
 
 ![Channels](docs/screenshots/channels.png)
 
-### Connect Instagram, Messenger or WhatsApp
+### Connect Instagram, Messenger or WhatsApp with your own Meta app
 
 Meta sends messages only to a public https address, so [put the app online](#put-it-online) first.
 Then open **Channels → Connect** and follow the four steps on screen:
@@ -208,6 +208,24 @@ Comments and story mentions only get an answer if one of your automations listen
 
 If a message can't be delivered, the Inbox says why, with a **Try again** button.
 Answer from the Instagram or Messenger app yourself and the agent steps back in that chat.
+
+### Instagram through Composio
+
+Already connected Instagram in [Composio](https://dashboard.composio.dev)? Then you don't need a Meta app. Pick **Through Composio** in
+**Channels → Instagram**, paste your **consumer key** (Composio shows it in the setup for AI clients; keys that start with `ak_` or `uak_` are
+developer keys and don't work here), and send yourself a test message.
+
+What's different from your own Meta app:
+
+| | Through Composio | Your own Meta app |
+|---|---|---|
+| New messages | The app looks for them. With the default 8,000 calls a month: about every 2 minutes while a chat is going, every 7 when it's quiet. More calls means shorter waits | Arrive at once |
+| Direct messages, story replies, story mentions | Yes | Yes |
+| Comments | No | Yes |
+| Buttons | Sent as a list the customer answers by typing | Real buttons |
+| Limit | Every look and every reply is one Composio call. Their free plan has 10,000 a month, shared with everything else you use it for. You choose how many this app may use. | No calls to count |
+
+If the very first reply doesn't go out, ask the person to write once more: Composio switches message access on with the first call.
 
 ## Connect an agent you built yourself
 

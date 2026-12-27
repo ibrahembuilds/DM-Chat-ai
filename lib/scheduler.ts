@@ -1,5 +1,7 @@
 import { backupData, backupDue } from "./backup";
 import { dueEmails, sendDueEmails } from "./booking/email";
+import { checkComposio } from "./channels/composio-check";
+import { checkDue } from "./channels/composio-pace";
 import { refreshDue, refreshInstagram } from "./channels/connect";
 import { handleInbound } from "./channels/inbound";
 import { deliverReplies } from "./deliver";
@@ -10,7 +12,8 @@ import { chatLane, dueFlows, resumeFlow } from "./engine";
 import { readDb, transact } from "./store";
 
 // Runs "Wait / follow up" nodes when their time is up, sends booking emails (confirmations, reminders), and
-// handles Instagram, Messenger and WhatsApp messages that were still waiting when the server restarted.
+// handles Instagram, Messenger and WhatsApp messages that were still waiting when the server restarted, and looks
+// for new Instagram messages when the account is connected through Composio.
 // Self-hosted (`npm start`): instrumentation.ts starts this loop once per server.
 // Serverless hosting: call GET /api/cron every minute instead (e.g. a Vercel cron job).
 
@@ -40,7 +43,7 @@ export async function tick(): Promise<number> {
   const sequences = sequencesDue(db, now);
   const tokens = refreshDue(db, now);
   // Follow-ups and new messages run in their own chat's lane, so they wait for that chat only.
-  const [inbound, ...resumed] = await Promise.all([db.inbound.length ? handleInbound() : 0, ...dueFlows(db, now).map((c) => followUp(c.id, chatLane(c), now))]);
+  const [inbound, ...resumed] = await Promise.all([newMessages(now), ...dueFlows(db, now).map((c) => followUp(c.id, chatLane(c), now))]);
   const chats = inbound + resumed.filter(Boolean).length;
   if (!emails && !inbox && !campaigns && !sequences && !tokens) return chats;
   return (
@@ -54,6 +57,12 @@ export async function tick(): Promise<number> {
         (tokens ? await refreshInstagram(db, now) : 0),
     ))
   );
+}
+
+/** Instagram through Composio: looks for new messages when it's time. Then handles whatever is waiting, on any channel. */
+async function newMessages(now: number) {
+  if (checkDue(readDb(), now)) await checkComposio().catch((err) => console.error("[composio]", err));
+  return readDb().inbound.length ? handleInbound() : 0;
 }
 
 /** Continues one chat after its Wait, and sends what it says. */

@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Instagram, Messenger and WhatsApp work for real.** A guided setup in Channels checks your Meta keys, shows the webhook details to paste,
   and says "Live" only after a real message arrived. DMs, comments, story replies, mentions and button taps reach your agents and automations;
   replies go back out within Meta's rules (24-hour window, one private reply per comment, button and length limits).
+- **Instagram through Composio**, for people who already connected it there: no Meta app needed. The app looks for new messages itself and stays
+  within the number of Composio calls you choose.
 - **Connect an agent you built yourself** (n8n, Make, your own code) by URL. The format is in the README.
 - **AI setup that checks itself**: a key is tested before it's saved, the model list comes from your account, "Test connection" shows a real reply,
   and errors say what to do about them.

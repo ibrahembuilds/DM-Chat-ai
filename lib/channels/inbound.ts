@@ -2,9 +2,9 @@ import { sendDueEmails } from "../booking/email";
 import { chatLane, matches, msg, processIncoming, takeOver } from "../engine";
 import { withLock } from "../lock";
 import { now, readDb, transact, updateDb } from "../store";
-import type { Db, InboundEvent, MetaConnection } from "../types";
+import type { Conversation, Db, InboundEvent, MetaConnection } from "../types";
 import { CHANNEL_LABEL } from "../types";
-import { deliverToMeta, showTyping } from "./deliver";
+import { deliverToMeta, showTyping, withList } from "./deliver";
 import { graph } from "./graph";
 import type { Receipt } from "./webhook";
 
@@ -69,6 +69,9 @@ export async function handleInbound(): Promise<number> {
   return results.filter(Boolean).length;
 }
 
+/** Did this app send it itself? Then it's not you answering from the Instagram or Messenger app. */
+const isOurs = (convo: Conversation | undefined, ev: InboundEvent) => Boolean(convo?.external?.sent?.some((s) => s.id === ev.id || s.text.trim() === ev.text.trim()));
+
 async function handleEvent(db: Db, ev: InboundEvent) {
   const conn = db.channels[ev.channel];
   if (!conn) return;
@@ -82,12 +85,18 @@ async function handleEvent(db: Db, ev: InboundEvent) {
   conn.error = undefined;
   const convo = db.conversations.find((c) => c.channel === ev.channel && c.external && (c.external.userId === ev.userId || (ev.phone && c.external.phone === ev.phone)));
   if (convo?.messages.some((m) => m.externalId === ev.id)) return;
+  if (convo) await withLock(`deliver:${convo.id}`, async () => {}); // let a message we're sending right now finish first
 
   if (ev.kind === "echo") {
     // You (or another tool) answered in the Instagram or Messenger app. Show it here, and keep the agent from talking over you.
-    if (!convo) return;
-    await withLock(`deliver:${convo.id}`, async () => {}); // let a message we're sending right now finish first
-    if (convo.external?.sent?.some((s) => s.id === ev.id || s.text.trim() === ev.text.trim())) return;
+    if (!convo || isOurs(convo, ev)) return;
+    // The connection broke while we were sending, but it did arrive.
+    const unsure = convo.messages.findLast((m) => m.deliveryError && !m.externalId && withList(m.text, m.options).trim() === ev.text.trim());
+    if (unsure) {
+      unsure.externalId = ev.id;
+      unsure.deliveryError = undefined;
+      return;
+    }
     convo.messages.push(msg("you", ev.text, { externalId: ev.id, ...(ev.attachments ? { attachments: ev.attachments } : {}) }));
     takeOver(convo, `You replied from ${label}, so the agent stopped. Hand the chat back whenever you like.`);
     convo.unread = 0;
@@ -99,8 +108,12 @@ async function handleEvent(db: Db, ev: InboundEvent) {
   if (ev.trigger === "comment" && !db.automations.some((a) => matches(a, "comment", ev.text, ev.channel))) return;
   if (ev.trigger === "comment" && ev.username && `@${ev.username}`.toLowerCase() === conn.name.toLowerCase()) return;
 
+  // Messages can reach us late (through Composio, or after a restart). If you've answered by then, the agent stays out of it.
+  // Times can be whole seconds, so in the same second the order they're saved in decides.
+  const mine = db.inbound.findIndex((e) => e.id === ev.id);
+  const answered = db.inbound.some((e, i) => e.kind === "echo" && e.channel === ev.channel && e.userId === ev.userId && (e.at > ev.at || (e.at === ev.at && i > mine)) && !isOurs(convo, e));
   const who = convo ? null : await whoIs(conn, ev);
-  if ((ev.trigger === "dm" || ev.trigger === "story_reply") && convo?.status !== "needs_you" && db.settings.autopilot) void showTyping(ev.channel, conn, { userId: ev.userId, messageId: ev.id });
+  if (!answered && (ev.trigger === "dm" || ev.trigger === "story_reply") && convo?.status !== "needs_you" && db.settings.autopilot) void showTyping(ev.channel, conn, { userId: ev.userId, messageId: ev.id });
 
   const { convo: chat } = await processIncoming(
     db,
@@ -110,6 +123,7 @@ async function handleEvent(db: Db, ev: InboundEvent) {
       customer: convo?.customer ?? who!.display,
       text: ev.text,
       attachments: ev.attachments,
+      answered,
       external: {
         userId: ev.userId,
         messageId: ev.id,
@@ -129,7 +143,7 @@ async function handleEvent(db: Db, ev: InboundEvent) {
 /** The customer's name and handle: from the event if it has them, otherwise from their profile. */
 async function whoIs(conn: MetaConnection, ev: InboundEvent): Promise<{ display: string; name?: string; handle?: string }> {
   let { name, username } = ev;
-  if (ev.channel !== "whatsapp" && !name && !username) {
+  if (ev.channel !== "whatsapp" && !name && !username && !conn.composio) {
     try {
       const fields = ev.channel === "instagram" ? "name,username" : "first_name,last_name";
       const p = await graph<{ name?: string; username?: string; first_name?: string; last_name?: string }>(ev.channel, ev.userId, conn.accessToken, { query: { fields }, timeoutMs: 6000 });

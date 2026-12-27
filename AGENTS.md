@@ -38,6 +38,7 @@ AI keys (OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible serve
 | `lib/channels/webhook.ts` | Checks Meta's signature and turns an Instagram, Messenger or WhatsApp webhook into `InboundEvent`s and message receipts |
 | `lib/channels/inbound.ts` | Saves events first (so none is lost on a restart, none handled twice), then runs each through the engine and sends the answer |
 | `lib/channels/deliver.ts` + `lib/deliver.ts` | Sends what hasn't gone out yet, within Meta's limits (length, buttons, 24-hour window). `deliverReplies()` is the one way out for every channel |
+| `lib/channels/composio.ts` + `composio-check.ts` + `composio-pace.ts` | Instagram without a Meta app: calls Composio's MCP server, looks for new messages (the scheduler does this) and keeps within a monthly number of calls. New messages become the same `InboundEvent`s |
 | `lib/channels/connect.ts` + `graph.ts` | Checks tokens, subscribes the account, renews Instagram tokens; `graph()` calls Meta and explains its errors |
 | `app/api/webhooks/meta` + `app/api/channels` + `components/channels/` | Meta's webhook, connect/disconnect, and the guided setup drawer |
 | `lib/lock.ts` | `withLock(name, fn)`: things that must never run twice at once (booking a slot, sending due emails) |

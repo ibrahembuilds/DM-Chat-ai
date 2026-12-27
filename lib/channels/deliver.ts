@@ -1,6 +1,8 @@
 import { withLock } from "../lock";
 import type { Conversation, Db, Message, MetaChannel, MetaConnection } from "../types";
 import { CHANNEL_LABEL, isMeta } from "../types";
+import { sendThroughComposio } from "./composio";
+import { countCalls } from "./composio-pace";
 import { graph, MetaError } from "./graph";
 
 // Sends what agents, automations and you wrote to Instagram, Messenger and WhatsApp, within Meta's rules:
@@ -82,8 +84,22 @@ export function whatsAppMessage(text: string, options: string[] = []) {
   return plain(`${text}\n\n${asList(options)}`);
 }
 
+/** Through Composio, Instagram only takes text, so buttons become a list. */
+export const withList = (text: string, options: string[] = []) => (options.length ? `${text}\n\n${asList(options)}` : text);
+
+async function sendWithComposio(conn: MetaConnection, to: { userId: string } | { commentId: string }, text: string, late: boolean): Promise<Sent> {
+  if ("commentId" in to) throw new MetaError("Composio can only answer direct messages. To answer comments, connect Instagram with your own Meta app.");
+  const sent: Sent = { pieces: [] };
+  for (const piece of splitText(text, FITS.instagram)) {
+    countCalls(conn.composio!, 1, true);
+    sent.pieces.push({ id: await sendThroughComposio(conn, to.userId, piece, late), text: piece });
+  }
+  return sent;
+}
+
 /** Sends one text (in several pieces if it's long). `to` is a person, or a comment to answer privately. */
 async function sendText(channel: MetaChannel, conn: MetaConnection, to: { userId: string; phone?: string } | { commentId: string }, text: string, options: string[] = [], late = false): Promise<Sent> {
+  if (conn.composio) return sendWithComposio(conn, to, withList(text, options), late);
   const pieces = splitText(text, FITS[channel]);
   const sent: Sent = { pieces: [] };
   for (const [i, piece] of pieces.entries()) {
@@ -157,7 +173,7 @@ export async function deliverToMeta(db: Db, convo: Conversation, now = () => Dat
       // One message is all we get, so everything goes into it. Instagram documents text only here, so buttons become a list.
       const options = waiting.at(-1)?.options ?? [];
       const text = waiting.map((m) => m.text).join("\n\n");
-      const full = channel === "instagram" && options.length ? `${text}\n\n${asList(options)}` : text;
+      const full = channel === "instagram" ? withList(text, options) : text;
       const commentId = x.commentId!;
       const [first, ...more] = splitText(full, FITS[channel]);
       const sent = await attempt(waiting, () => sendText(channel, conn, { commentId }, more.length ? cutToFit(full, FITS[channel]) : first, channel === "messenger" ? options : []));
@@ -180,6 +196,7 @@ function cutToFit(text: string, fits: (s: string) => boolean) {
 
 /** Shows "typing…" (and "seen") while the agent thinks. Only a nicety, so problems are ignored. */
 export async function showTyping(channel: MetaChannel, conn: MetaConnection, to: { userId: string; messageId: string }) {
+  if (conn.composio) return; // Composio has no tool for it
   const body =
     channel === "whatsapp"
       ? { messaging_product: "whatsapp", status: "read", message_id: to.messageId, typing_indicator: { type: "text" } }

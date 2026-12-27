@@ -355,6 +355,30 @@ export interface MetaConnection {
   lastEventAt?: string;
   /** Set when Meta refuses our token or messages arrive for another account. */
   error?: string;
+  /** Set when the account is reached through Composio instead of the owner's own Meta app. There's no token or app secret then. */
+  composio?: ComposioLink;
+}
+
+/** An Instagram account that's already connected in the owner's Composio account (lib/channels/composio.ts). */
+export interface ComposioLink {
+  /** Their Composio consumer key. Stays on the server. */
+  key: string;
+  /** Which connected account to use: Composio's own id for it. */
+  account: string;
+  /** Composio can't send us new messages, so we look for them, and every look counts toward the owner's Composio plan. */
+  monthlyCalls: number;
+  /** Calls made on `day` (UTC, like "2026-12-27"). */
+  day: string;
+  calls: number;
+  /** When we last looked, and when a look last worked: anything newer than that may be new to us. */
+  checkedAt?: string;
+  okAt: string;
+  /** When a message last came in or went out. Busy chats are checked more often. */
+  activeAt: string;
+  /** Message ids we already took in, newest last. */
+  seen: string[];
+  /** Checks that failed in a row. */
+  fails: number;
 }
 
 export interface ChannelsConfig {

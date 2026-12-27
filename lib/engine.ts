@@ -31,6 +31,8 @@ export interface Incoming {
   /** Real Instagram, Messenger and WhatsApp messages (lib/channels/inbound.ts). Finds the chat by Meta's id, not by name. */
   external?: { userId: string; messageId: string; at: string; phone?: string; commentId?: string; name?: string; handle?: string };
   attachments?: Attachment[];
+  /** You already answered this one in the Instagram or Messenger app: keep it in the chat, send nothing. */
+  answered?: boolean;
   /** Email chats: thread details and the sender's name. */
   email?: { threadId: string; messageId: string; subject: string; references: string; name: string };
 }
@@ -203,6 +205,10 @@ export async function processIncoming(db: Db, input: Incoming, opts: { fastForwa
     }
   }
 
+  if (input.answered) {
+    log("info", "You already answered this one, so nothing automatic happened.");
+    return done();
+  }
   if (convo.status === "needs_you") {
     convo.unread += 1;
     log("info", "A person is handling this chat, so nothing automatic happened.");
