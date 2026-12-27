@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { signOut } from "@/lib/ai/chatgpt";
 import { checkProvider } from "@/lib/ai/connect";
 import { PROVIDER_PRESETS, toPublic } from "@/lib/ai/providers";
 import { invalidJson, readJson } from "@/lib/http";
@@ -22,6 +23,7 @@ export async function POST(req: Request) {
   const existing = input.id ? readDb().providers.find((p) => p.id === input.id) : undefined;
   const kind = existing?.kind ?? input.kind;
   if (!kind || !(kind in PROVIDER_PRESETS)) return Response.json({ error: "Pick a provider type." }, { status: 400 });
+  if (kind === "chatgpt") return Response.json({ error: "Use “Continue with ChatGPT” to sign in." }, { status: 400 });
   const preset = PROVIDER_PRESETS[kind];
   const baseURL = (input.baseURL ?? existing?.baseURL)?.trim();
   if (preset.needsBaseURL && !isHttpUrl(baseURL)) {
@@ -58,11 +60,12 @@ function isHttpUrl(url: string | undefined) {
 
 export async function DELETE(req: Request) {
   const id = new URL(req.url).searchParams.get("id");
+  const signedOut = readDb().providers.find((p) => p.id === id)?.kind === "chatgpt" ? await signOut(id!) : true;
   updateDb((db) => {
     db.providers = db.providers.filter((p) => p.id !== id);
     // Agents that used it fall back to demo mode instead of breaking.
     for (const a of db.agents) if (a.providerId === id) Object.assign(a, { providerId: null, model: "" });
     if (db.settings.assistant.providerId === id) db.settings.assistant = { providerId: null, model: "" };
   });
-  return Response.json({ ok: true });
+  return Response.json({ ok: true, signedOut });
 }

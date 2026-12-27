@@ -4,6 +4,8 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModel } from "ai";
 import type { Provider, ProviderKind, PublicProvider } from "../types";
+import { planAccount, planState } from "./chatgpt";
+import { planModel } from "./chatgpt-model";
 
 /**
  * Everything the UI needs to know about each provider type.
@@ -14,6 +16,12 @@ export const PROVIDER_PRESETS: Record<
   ProviderKind,
   { label: string; keyUrl: string; envVar: string; models: string[]; needsBaseURL?: boolean; baseURL?: string }
 > = {
+  chatgpt: {
+    label: "ChatGPT plan",
+    keyUrl: "",
+    envVar: "",
+    models: [],
+  },
   openai: {
     label: "OpenAI",
     keyUrl: "https://platform.openai.com/api-keys",
@@ -68,6 +76,8 @@ export function keyFor(p: Provider) {
 export function languageModel(p: Provider, modelId: string): LanguageModel {
   const apiKey = keyFor(p);
   switch (p.kind) {
+    case "chatgpt":
+      return planModel(p.id, modelId);
     case "openai":
       return createOpenAI({ apiKey })(modelId);
     case "anthropic":
@@ -85,6 +95,10 @@ export function languageModel(p: Provider, modelId: string): LanguageModel {
 
 export function toPublic(p: Provider): PublicProvider {
   const { apiKey, ...rest } = p;
+  if (p.kind === "chatgpt") {
+    const state = planState(p.id);
+    return { ...rest, hasKey: state !== "signed-out", keyHint: "", plan: { email: planAccount(p.id)?.email ?? "", state } };
+  }
   const key = keyFor(p);
   return {
     ...rest,

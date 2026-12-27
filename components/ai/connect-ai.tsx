@@ -8,15 +8,16 @@ import { AgentAvatar, Button, Card, Field, Input, cx } from "@/components/ui";
 import type { ModelInfo } from "@/lib/ai/connect";
 import { api, ApiError, errorText, plural, useAgents, usePoll } from "@/lib/client";
 import type { ProviderKind, PublicProvider } from "@/lib/types";
+import { ConnectChatGpt, ManageUsage, PlanInUse } from "./chatgpt-plan";
 import { ModelField, rememberModels, useModels } from "./model-field";
 
-// Settings → AI. Two steps: paste a key (checked with the provider right away), then pick a model and the agents
+// Settings → AI. Two steps: sign in with ChatGPT or paste a key (checked with the provider right away), then pick a model and the agents
 // that use it (tested with a real message). Nothing says "connected" before the provider has answered.
 
 export type Preset = { label: string; keyUrl: string; envVar: string; models: string[]; needsBaseURL?: boolean };
 export type ProvidersRes = { providers: PublicProvider[]; presets: Record<ProviderKind, Preset> };
 
-const KINDS: ProviderKind[] = ["openai", "anthropic", "openrouter", "deepseek", "compatible", "webhook"];
+const KINDS: ProviderKind[] = ["chatgpt", "openai", "anthropic", "openrouter", "deepseek", "compatible", "webhook"];
 const SHORT: Partial<Record<ProviderKind, string>> = { compatible: "Other AI", webhook: "My own agent" };
 
 export function AiSettings() {
@@ -24,6 +25,8 @@ export function AiSettings() {
   const { data: agents, refresh: refreshAgents } = useAgents();
   const [adding, setAdding] = useState(false);
   const [using, setUsing] = useState<string | null>(null);
+  /** The ChatGPT plan that was just connected. */
+  const [newPlan, setNewPlan] = useState<string | null>(null);
   if (!data || !agents) return <Card title="Your AI">Loading…</Card>;
   const demo = agents.filter((a) => a.enabled && !a.live);
   const open = adding || data.providers.length === 0;
@@ -55,14 +58,17 @@ export function AiSettings() {
             using={using === p.id}
             setUsing={(on) => setUsing(on ? p.id : null)}
             onChange={() => (refresh(), refreshAgents())}
+            isNew={newPlan === p.id}
+            onSeen={() => setNewPlan(null)}
           />
         ))}
         {open && (
           <AddProvider
             presets={data.presets}
             onCancel={data.providers.length ? () => setAdding(false) : undefined}
-            onAdded={(id) => {
+            onAdded={(id, kind) => {
               setAdding(false);
+              if (kind === "chatgpt") setNewPlan(id);
               setUsing(id);
               refresh();
             }}
@@ -73,7 +79,7 @@ export function AiSettings() {
   );
 }
 
-function ProviderRow({ p, preset, usedBy, using, setUsing, onChange }: { p: PublicProvider; preset: Preset; usedBy: string[]; using: boolean; setUsing: (on: boolean) => void; onChange: () => void }) {
+function ProviderRow({ p, preset, usedBy, using, setUsing, onChange, isNew, onSeen }: { p: PublicProvider; preset: Preset; usedBy: string[]; using: boolean; setUsing: (on: boolean) => void; onChange: () => void; isNew: boolean; onSeen: () => void }) {
   const [editing, setEditing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   return (
@@ -85,8 +91,13 @@ function ProviderRow({ p, preset, usedBy, using, setUsing, onChange }: { p: Publ
         <div className="min-w-40 flex-1">
           <p className="font-medium">{p.name}</p>
           <p className="text-xs break-all text-muted">
-            {[p.kind !== "webhook" && p.name !== preset.label && preset.label, p.baseURL, p.keyHint ? `Key ${p.keyHint}` : !p.hasKey && "No key"].filter(Boolean).join(" · ")}
+            {[p.kind !== "webhook" && p.name !== preset.label && preset.label, p.baseURL, p.plan ? p.plan.email : p.keyHint ? `Key ${p.keyHint}` : !p.hasKey && "No key"].filter(Boolean).join(" · ")}
           </p>
+          {p.plan && (
+            <p className="text-xs text-muted">
+              {p.plan.state === "ready" ? "Using ChatGPT plan" : <span className="text-warn">{p.plan.state === "limit" ? "Usage limit reached" : "Signed out. Agents can't answer until you sign in again"}</span>} · <ManageUsage />
+            </p>
+          )}
           <p className="text-xs text-muted">{usedBy.length ? `Used by ${usedBy.join(", ")}` : <span className="text-warn">No agent uses it yet</span>}</p>
         </div>
         <div className="flex flex-wrap gap-1">
@@ -94,7 +105,7 @@ function ProviderRow({ p, preset, usedBy, using, setUsing, onChange }: { p: Publ
             Use with agents
           </Button>
           <Button size="sm" variant="ghost" onClick={() => (setEditing(!editing), setUsing(false))} aria-expanded={editing}>
-            {preset.needsBaseURL ? "Edit" : "Change key"}
+            {p.plan ? "Sign in again" : preset.needsBaseURL ? "Edit" : "Change key"}
           </Button>
           <Button
             size="sm"
@@ -102,7 +113,8 @@ function ProviderRow({ p, preset, usedBy, using, setUsing, onChange }: { p: Publ
             onClick={async () => {
               if (!window.confirm(`Remove ${p.name}?${usedBy.length ? ` ${usedBy.join(", ")} will go back to demo replies.` : ""}`)) return;
               try {
-                await api(`/api/providers?id=${p.id}`, { method: "DELETE" });
+                const { signedOut } = await api<{ signedOut: boolean }>(`/api/providers?id=${p.id}`, { method: "DELETE" });
+                if (!signedOut) window.alert("Removed here, but ChatGPT couldn't confirm it. To be sure, also disconnect DM AI CHAT in ChatGPT → Settings.");
                 onChange();
               } catch (e) {
                 setProblem(errorText(e));
@@ -114,7 +126,19 @@ function ProviderRow({ p, preset, usedBy, using, setUsing, onChange }: { p: Publ
         </div>
       </div>
       {problem && <p className="mt-2 text-[13px] text-danger">{problem}</p>}
-      {editing && (
+      {isNew && <PlanInUse onClose={onSeen} />}
+      {editing && p.plan && (
+        <ConnectChatGpt
+          className="mt-4 border-t border-line pt-4"
+          account={p.id}
+          onCancel={() => setEditing(false)}
+          onDone={() => {
+            setEditing(false);
+            onChange();
+          }}
+        />
+      )}
+      {editing && !p.plan && (
         <KeyForm
           className="mt-4 border-t border-line pt-4"
           kind={p.kind}
@@ -132,8 +156,8 @@ function ProviderRow({ p, preset, usedBy, using, setUsing, onChange }: { p: Publ
   );
 }
 
-function AddProvider({ presets, onCancel, onAdded }: { presets: Record<ProviderKind, Preset>; onCancel?: () => void; onAdded: (id: string) => void }) {
-  const [kind, setKind] = useState<ProviderKind>("openai");
+function AddProvider({ presets, onCancel, onAdded }: { presets: Record<ProviderKind, Preset>; onCancel?: () => void; onAdded: (id: string, kind: ProviderKind) => void }) {
+  const [kind, setKind] = useState<ProviderKind>("chatgpt");
   return (
     <div className="space-y-4 rounded-lg border border-line-strong p-4">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Which AI">
@@ -144,14 +168,24 @@ function AddProvider({ presets, onCancel, onAdded }: { presets: Record<ProviderK
             role="radio"
             aria-checked={kind === k}
             onClick={() => setKind(k)}
-            className={cx("flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-[13px] font-medium", kind === k ? "border-text bg-hover" : "border-line text-muted hover:text-text")}
+            className={cx("flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-[13px] font-medium", k === "chatgpt" && "col-span-full", kind === k ? "border-text bg-hover" : "border-line text-muted hover:text-text")}
           >
             <ProviderLogo kind={k} size={18} />
-            {SHORT[k] ?? presets[k].label}
+            {k === "chatgpt" ? (
+              <span className="flex flex-col sm:flex-row sm:gap-2.5">
+                {presets[k].label} <span className="font-normal text-muted">Use your subscription, no API key</span>
+              </span>
+            ) : (
+              (SHORT[k] ?? presets[k].label)
+            )}
           </button>
         ))}
       </div>
-      <KeyForm key={kind} kind={kind} preset={presets[kind]} onCancel={onCancel} onSaved={onAdded} />
+      {kind === "chatgpt" ? (
+        <ConnectChatGpt onCancel={onCancel} onDone={(id) => onAdded(id, kind)} />
+      ) : (
+        <KeyForm key={kind} kind={kind} preset={presets[kind]} onCancel={onCancel} onSaved={(id) => onAdded(id, kind)} />
+      )}
     </div>
   );
 }
@@ -211,6 +245,7 @@ function KeyForm({ kind, preset, existing, className, onCancel, onSaved }: { kin
                 {new URL(preset.keyUrl).host}
               </a>
               . We check it with {preset.label} before saving.
+              {kind === "anthropic" && " A Claude Pro or Max plan can't be used here: Anthropic only allows that in its own apps. But Claude can run this app for you: see “Claude & ChatGPT” further down."}
             </>
           ) : (
             "Leave empty if your server doesn't need one."
@@ -291,7 +326,7 @@ function UseWithAgents({ provider, preset, onDone, onClose }: { provider: Public
   return (
     <div className="mt-4 space-y-4 border-t border-line pt-4">
       {!own && (
-        <Field label="Model" htmlFor={`model-${provider.id}`} hint={loading ? "Asking which models your key can use…" : "Small, fast models are great for DMs and cost the least. You can change this per agent later."}>
+        <Field label="Model" htmlFor={`model-${provider.id}`} hint={loading ? "Asking which models you can use…" : provider.plan ? <>Using ChatGPT plan · <ManageUsage />. You can change the model per agent later.</> : "Small, fast models are great for DMs and cost the least. You can change this per agent later."}>
           <ModelField id={`model-${provider.id}`} value={model} onChange={setTyped} models={models} loading={loading} />
         </Field>
       )}

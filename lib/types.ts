@@ -12,20 +12,25 @@ export type Tone = "friendly" | "professional" | "playful";
 // ---------- AI providers (bring your own key) ----------
 
 /** "webhook" = an agent you built yourself (n8n, Make, your own code) that answers over a URL. See lib/ai/external.ts. */
-export type ProviderKind = "openai" | "anthropic" | "openrouter" | "deepseek" | "compatible" | "webhook";
+export type ProviderKind = "chatgpt" | "openai" | "anthropic" | "openrouter" | "deepseek" | "compatible" | "webhook";
 
 export interface Provider {
   id: string;
   kind: ProviderKind;
   name: string;
-  /** Stored on your own machine in .data/db.json. Never sent back to the browser. */
+  /** Stored on your own machine in .data/db.json. Never sent back to the browser. "chatgpt" has none: see lib/ai/chatgpt.ts. */
   apiKey: string;
   /** "compatible": the server's base URL (Ollama, Groq, LM Studio…). "webhook": your agent's URL. */
   baseURL?: string;
 }
 
 /** What the browser sees: the key is replaced by a hint. */
-export type PublicProvider = Omit<Provider, "apiKey"> & { keyHint: string; hasKey: boolean };
+export type PublicProvider = Omit<Provider, "apiKey"> & {
+  keyHint: string;
+  hasKey: boolean;
+  /** "chatgpt" only: who is signed in, and whether the plan can be used right now. */
+  plan?: { email: string; state: "ready" | "limit" | "signed-out" };
+};
 
 // ---------- Agents ----------
 

@@ -11,6 +11,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   replies go back out within Meta's rules (24-hour window, one private reply per comment, button and length limits).
 - **Instagram through Composio**, for people who already connected it there: no Meta app needed. The app looks for new messages itself and stays
   within the number of Composio calls you choose.
+- **Claude, ChatGPT and other agents can run the app** through MCP (`/mcp`): 53 tools for chats, contacts, agents, automations, knowledge, bookings, email and
+  settings. They sign in and you choose full control or look only, or you make an access key. Settings → Claude & ChatGPT shows how, and what they changed.
+- **Answer on your ChatGPT plan**: "Continue with ChatGPT" in Settings → Your AI, no API key. A preview by OpenAI.
 - **Connect an agent you built yourself** (n8n, Make, your own code) by URL. The format is in the README.
 - **AI setup that checks itself**: a key is tested before it's saved, the model list comes from your account, "Test connection" shows a real reply,
   and errors say what to do about them.

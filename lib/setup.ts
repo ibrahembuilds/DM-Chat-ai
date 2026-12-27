@@ -23,7 +23,7 @@ export function setupStatus(db: Db, knowledgeSources: number) {
     {
       id: "ai",
       title: "Connect your AI",
-      body: "Paste an OpenAI, Anthropic, OpenRouter or DeepSeek key, or connect an agent you built yourself. Until then, agents only give simple demo replies.",
+      body: "Continue with your ChatGPT plan, paste an OpenAI, Anthropic, OpenRouter or DeepSeek key, or connect an agent you built yourself. Until then, agents only give simple demo replies.",
       href: "/settings#ai",
       action: "Connect AI",
       // A saved key alone changes nothing: an agent that's switched on has to use it.

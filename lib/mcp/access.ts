@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { passwordPrint } from "../auth";
+import { privateFile } from "../private-file";
 
 // Who may manage this app from outside, through /mcp: Claude, ChatGPT, Cursor, your own code…
 // An app signs in (you press Allow, it gets short-lived tokens) or uses an access key you made in Settings.
@@ -63,7 +62,6 @@ const REUSE_MS = 2 * MINUTE;
 const MAX_CONNECTIONS = 50;
 const KEEP_ACTIVITY = 100;
 
-const file = () => path.join(process.env.DMAICHAT_DATA_DIR ?? path.join(/* turbopackIgnore: true */ process.cwd(), ".data"), "mcp.json");
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("base64url");
 const secretText = (bytes = 32) => crypto.randomBytes(bytes).toString("base64url");
 
@@ -79,44 +77,28 @@ interface PendingCode {
   expires: number;
 }
 
-const g = globalThis as unknown as { __dmaiMcp?: { path: string; mtime: number; data: McpFile }; __dmaiMcpCodes?: Map<string, PendingCode> };
+const file = privateFile<McpFile>("mcp.json", () => ({ secret: secretText(), connections: [], activity: [] }));
+const g = globalThis as unknown as { __dmaiMcpCodes?: Map<string, PendingCode> };
 const codes = () => (g.__dmaiMcpCodes ??= new Map());
 
-function read(): McpFile {
-  const p = file();
-  const mtime = fs.statSync(p, { throwIfNoEntry: false })?.mtimeMs ?? 0;
-  if (g.__dmaiMcp?.path === p && g.__dmaiMcp.mtime === mtime) return g.__dmaiMcp.data;
-  const data = mtime ? (JSON.parse(fs.readFileSync(p, "utf8")) as McpFile) : { secret: secretText(), connections: [], activity: [] };
-  g.__dmaiMcp = { path: p, mtime, data };
-  return data;
-}
+const read = file.read;
 
-function write(data: McpFile) {
-  const p = file();
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  // Written next to it first, so a crash halfway never leaves a broken file.
-  fs.writeFileSync(`${p}.tmp`, JSON.stringify(data), { mode: 0o600 });
-  fs.renameSync(`${p}.tmp`, p);
-  g.__dmaiMcp = { path: p, mtime: fs.statSync(p).mtimeMs, data };
-}
-
-/** Changes the file. Everything here is synchronous, so two requests can't overwrite each other's change. */
+/** Every change also drops what has ended: old tokens, and everything from before the password changed. */
 function update<T>(fn: (data: McpFile) => T): T {
-  const data = structuredClone(read());
-  const print = passwordPrint();
-  const now = Date.now();
-  for (const c of data.connections) c.tokens = c.tokens.filter((t) => !t.expires || t.expires > now);
-  data.connections = data.connections.filter((c) => c.password === print && c.tokens.length);
-  const result = fn(data);
-  write(data);
-  return result;
+  return file.update((data) => {
+    const print = passwordPrint();
+    const now = Date.now();
+    for (const c of data.connections) c.tokens = c.tokens.filter((t) => !t.expires || t.expires > now);
+    data.connections = data.connections.filter((c) => c.password === print && c.tokens.length);
+    return fn(data);
+  });
 }
 
 const working = (c: McpConnection) => c.password === passwordPrint();
 
 /** The key client ids are signed with. Doesn't change with the password, so an app can simply ask you to Allow it again. */
 export function clientSecret(): string {
-  if (!fs.existsSync(file())) write(read());
+  if (!file.exists()) file.update(() => {});
   return read().secret;
 }
 

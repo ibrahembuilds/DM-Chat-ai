@@ -4,6 +4,7 @@ import Link from "next/link";
 import { BookOpen } from "lucide-react";
 import { useState } from "react";
 import { Icon } from "@/components/shell";
+import { ManageUsage } from "@/components/ai/chatgpt-plan";
 import { ModelField, useModels } from "@/components/ai/model-field";
 import { AGENT_HEX, AgentAvatar, Button, DemoNote, Empty, Field, Input, Select, Switch, Tabs, Textarea, cx } from "@/components/ui";
 import { count, type SourceRow } from "@/components/knowledge/shared";
@@ -386,7 +387,7 @@ function ModelTab({ draft, set }: { draft: Agent; set: (p: Partial<Agent>) => vo
           </Select>
         </Field>
         {!own && (
-          <Field label="Model" htmlFor="model" hint={provider ? "The models your key can use. Search, or type any model ID." : undefined}>
+          <Field label="Model" htmlFor="model" hint={provider?.plan ? <>Using ChatGPT plan · <ManageUsage /></> : provider ? "The models your key can use. Search, or type any model ID." : undefined}>
             <ModelField id="model" value={draft.model} disabled={!provider} models={models} loading={loading} onChange={(model) => (set({ model }), setTest(null))} />
           </Field>
         )}

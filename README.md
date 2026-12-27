@@ -4,7 +4,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-teal.svg)](LICENSE)
 
 **Open-source AI agents that answer, qualify and sell in your DMs.**
-Bring your own AI key: OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible server (Ollama, Groq, LM Studio). Or plug in [an agent you built yourself](#connect-an-agent-you-built-yourself).
+Answer on your [ChatGPT plan](#answer-on-your-chatgpt-plan), or bring your own AI key: OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible server (Ollama, Groq, LM Studio). Or plug in [an agent you built yourself](#connect-an-agent-you-built-yourself).
+And let [Claude, ChatGPT or any MCP agent](#let-claude-or-chatgpt-run-the-app) run the whole app for you.
 
 | | |
 |---|---|
@@ -24,7 +25,8 @@ Pick which agent answers first on each channel, or let an automation hand the ch
 ## Features
 
 - **Instagram, Messenger and WhatsApp**: connect them in Channels with a guided setup. DMs, comments, story replies and button taps go to your agents and automations, and replies go back out.
-- **Your AI, checked**: paste a key and see right away if it works and which models it can use. n8n, Make or your own code can answer too.
+- **Your AI, checked**: continue with ChatGPT or paste a key, and see right away if it works and which models you can use. n8n, Make or your own code can answer too.
+- **Run it from Claude or ChatGPT**: the app is also an MCP server. Ask Claude to read your chats, reply, build and test automations, change your agents or prepare a campaign. You choose full control or look only.
 - **Inbox** for every channel, with a lead panel: agent, stage (New → Qualified → Call booked → Won), and notes the agent keeps.
 - **Agents** with Setup, Model, Test and **Improve** tabs. The AI coach reads recent chats and suggests exact edits you apply in one click.
 - **Automation canvas** (like n8n): drag nodes, connect them, and branch. Nodes: Send message, Ask & save, **Choice** (buttons, one path each), **If / else**, **Wait / follow up**, Add tag, Set stage, **Send to app** (Google Sheets, Zapier, Make, CRM), Agent takes over, Send to me.
@@ -65,7 +67,7 @@ Next time it starts in seconds. Keep the window open while you use it.
 **Then follow "Get started"** at the top of the sidebar. It ticks itself off as you go:
 
 1. **Tell your agents about your business** (Settings → Business info).
-2. **Connect your AI**: Settings → Your AI → paste an OpenAI, Anthropic, OpenRouter or DeepSeek key, and choose which agents use it. Until then, agents answer with simple demo replies.
+2. **Connect your AI**: Settings → Your AI → continue with ChatGPT, or paste an OpenAI, Anthropic, OpenRouter or DeepSeek key, and choose which agents use it. Until then, agents answer with simple demo replies.
 3. **Send a test message** in Channels → Test console, and watch your agent reply.
 4. **Go live where your customers write**: your website, Instagram, Messenger or WhatsApp (Channels).
 5. Optional: teach agents from your website or PDFs (Knowledge), and connect Google for booking and email.
@@ -227,6 +229,44 @@ What's different from your own Meta app:
 
 If the very first reply doesn't go out, ask the person to write once more: Composio switches message access on with the first call.
 
+## Let Claude or ChatGPT run the app
+
+DM AI CHAT is an [MCP](https://modelcontextprotocol.io) server at `https://your-domain/mcp`. Connect the assistant you already use, and it can do your work here:
+*"Who's waiting for me? Answer the easy ones"*, *"When someone writes PRICE, ask what they need and offer a call. Test it, then switch it on"*.
+
+**Settings → Claude & ChatGPT** shows your address and the steps for each app:
+
+- **Claude** (web, desktop, phone): Customize → Connectors → Add → Add custom connector, paste the address, connect.
+- **ChatGPT**: Plugins → + → Add custom MCP server, paste the address, choose OAuth, then create it as a plugin.
+- **Claude Code**: `claude mcp add --transport http dm-ai-chat https://your-domain/mcp`, then `/mcp` to sign in.
+- **Anything else that speaks MCP** (Cursor, n8n, your own code): the same address, with a sign-in or an access key you make in Settings.
+
+You log in with your app password and choose **Full control** or **Look only**. Claude and ChatGPT connect from their own servers, so the app has to be
+[online with https](#put-it-online). Claude Code on the same computer also works with `http://localhost:3000/mcp`.
+
+What it can do: overview; read, answer and sort chats; contacts; agents (change, try, review); automations (build, test, switch on); knowledge; bookings; email
+templates, campaigns and sequences; settings; and which AI model each agent uses.
+
+What only you can do, in the app: passwords and access keys, connecting accounts (channels, Google, AI), and uploading PDFs. Keys and tokens are never shown to a connected app.
+
+Good to know: with full control it can write to real customers and send campaigns, so let it ask you before it sends. Settings lists what each app changed, and lets you
+remove it. A new app password disconnects all of them.
+
+## Answer on your ChatGPT plan
+
+**Settings → Your AI → ChatGPT plan → Continue with ChatGPT.** Your agents then answer customers on the ChatGPT Go, Plus, Pro or Business plan you already have. No API key.
+
+1. Sign in to ChatGPT in the tab that opens, and allow DM AI CHAT to use your plan.
+2. Running on your own computer? You're done. Running on a server? OpenAI always sends you back to `127.0.0.1`, your own computer, so the browser shows a page that can't open.
+   That's expected: copy that page's address and paste it into the app.
+3. Pick a model and the agents that use it.
+
+- Every answer counts toward your plan's usage, together with what you use in ChatGPT itself. When the limit is reached, new chats go to **Needs you**. See and limit it in
+  [ChatGPT → Settings → Usage](https://chatgpt.com/settings/usage). For many customers a day, an API key is the steadier choice.
+- OpenAI calls this [a preview for open-source apps you run yourself](https://developers.openai.com/siwc/token-sharing-open-source). Selling or hosting the app for others? Then OpenAI wants to hear from you first.
+- **A Claude Pro or Max plan can't be used this way.** [Anthropic doesn't allow it](https://code.claude.com/docs/en/legal-and-compliance) in other apps. For Claude as the one who answers, use an Anthropic API key.
+  Claude can still run the app through MCP, see above.
+
 ## Connect an agent you built yourself
 
 Already have an agent in n8n, Make or your own code? In **Settings → Your AI**, pick **My own agent**, paste its URL, and choose
@@ -303,6 +343,7 @@ automations every 15 seconds, sends booking and campaign emails, reads the email
 ## Data and privacy
 
 Everything is stored in `.data/db.json` on your server, including API keys and channel tokens (they're never sent to the browser).
+Your ChatGPT sign-in is in `.data/chatgpt.json` and the apps you connected in `.data/mcp.json` (their tokens only as hashes). The daily backup copies both.
 The knowledge library lives next to it in `.data/knowledge.json`. The crawler only fetches public addresses,
 respects `robots.txt`, stays on your site, and waits between pages.
 That's fine for self-hosting a single business. For anything bigger, replace `lib/store.ts` with a real database.

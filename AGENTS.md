@@ -18,7 +18,8 @@ Read it before making changes. It explains where things live and how to do the c
 Customers message a business (Instagram, Messenger, WhatsApp, website chat). **AI agents** answer them:
 a **DM Setter** qualifies leads and books calls, **Support** answers questions, **Sales** recommends and closes.
 When an agent can't help, it hands the chat to a human in the **Inbox**. Agents run on the user's own
-AI keys (OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible server), or in demo mode with no key.
+AI keys (OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible server), on their ChatGPT plan, or in demo mode with no key.
+The owner can also let Claude, ChatGPT or another agent run the app through MCP (`/mcp`).
 
 ## Map of the code
 
@@ -49,6 +50,12 @@ AI keys (OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible serve
 | `lib/ai/prompt.ts` | Builds the system prompt for an agent. Change this to change how all agents behave |
 | `lib/ai/providers.ts` | Turns a saved provider + model ID into an AI SDK model. Add new providers here |
 | `lib/ai/connect.ts` + `components/ai/` | Checks a key with its provider, lists the models it can use, sends a test message, and puts agents on it |
+| `lib/ai/chatgpt.ts` + `chatgpt-model.ts` | "Continue with ChatGPT": signs in, renews tokens, and makes requests fit what the plan accepts (streamed, not stored, grouped tools). `tests/ai/fake-openai.ts` is as strict as OpenAI's docs |
+| `lib/mcp/tools/` | What Claude, ChatGPT and other agents can do here, one file per area. `kit.ts` has `tool()`, `call()` (runs one of our own API routes) and `snake()` (answers without secrets) |
+| `lib/mcp/server.ts` + `flow.ts` | The MCP server behind `app/mcp`: instructions, hints per kind of tool, look-only access, the activity list. `flow.ts` turns automations into steps an agent can write, and back |
+| `lib/mcp/oauth.ts` + `access.ts` + `app/oauth/` + `app/.well-known/` | Signing in to `/mcp`: client registration, the Allow page, hashed tokens and access keys |
+| `components/mcp/connect-agents.tsx` | Settings → Claude & ChatGPT |
+| `lib/private-file.ts` | `privateFile()`: small JSON files in the data folder only the server may read (`mcp.json`, `chatgpt.json`) |
 | `lib/ai/external.ts` | "My own agent": posts the chat to the owner's URL (n8n, Make, code) and reads the reply. The README documents the format; keep both in step |
 | `lib/ai/json.ts` | `generateJson()`: answers that must fit a schema (builder, coach), on any model. Use it instead of `Output.object()` |
 | `lib/ai/errors.ts` | `aiErrorText()`: provider errors in words an owner can act on |
@@ -121,6 +128,9 @@ npm run build       # production build
 - **One person, one address.** The same email can be on two contacts. Compare people with `addressOf()`, pick campaign recipients with `bulkRecipients()`.
 - **Bulk email only through `sendEmail(db, mail, { bulk: true })`** with an `unsubscribeUrl`, and only to `canBulkEmail(db, contact)` people. Email keys go to the browser only through `publicEmail()`.
 - **Channel tokens and app secrets stay on the server.** Send connections to the browser only through `publicChannels()`.
+- **MCP tools never return or take a secret**, and never change passwords, access or connected accounts. Return data through `call()` or `snake()`.
+- **A tool's `kind` must be honest**: `read` changes nothing, `write` can be changed back, `send` reaches people outside, `delete` can't be undone. Claude and ChatGPT decide from it when to ask the owner, and look-only connections get `read` tools and nothing else.
+- **OpenAI swaps the ChatGPT refresh token at every renewal.** Get tokens only from `planToken()`, which takes a lock.
 - **Webhooks are checked on the raw bytes** (`verifySignature()`), before the JSON is read, and answered right away. Never do AI work before answering Meta.
 - **Google secrets stay on the server.** Send the connection to the browser only through `publicGoogle()`.
 - **Tests write to a temporary folder.** Call `useTempDataDir()` from `tests/knowledge/helpers.ts`; never touch `.data/`.
@@ -150,6 +160,12 @@ npm run build       # production build
 1. In `lib/ai/run-agent.ts`, add a `tool({ description, inputSchema, execute })` next to `update_lead`.
 2. Store anything the engine needs on `AgentResult`, then apply it in `lib/engine.ts`.
 3. Mention when to use it in the role's instructions in `lib/agents/templates.ts`.
+
+### Add an MCP tool (something Claude or ChatGPT can do in the app)
+1. Add it with `tool({ name, title, kind, description, input, run })` in the file for its area in `lib/mcp/tools/`. A new file also goes into `index.ts`.
+2. Prefer `call()` on an existing API route over new logic, so the app and the agent follow the same rules. Throw `ToolError` with what to do next.
+3. Say in the description what it does, what it needs first, and what the owner should know. That's all the agent sees.
+4. Test it in `tests/mcp/tools.test.ts` with the official client.
 
 ### Add an agent role
 1. Add it to `AgentRole` in `lib/types.ts`.

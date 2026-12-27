@@ -104,7 +104,7 @@ export const SESSION_MAX_AGE = SESSION_DAYS * 24 * 60 * 60;
  */
 export function isPublicPath(p: string) {
   return (
-    /^\/(mcp|oauth\/register|oauth\/token)\/?$/.test(p) ||
+    /^\/(mcp|oauth\/register|oauth\/token|auth\/callback)\/?$/.test(p) ||
     /^\/\.well-known\/oauth-(protected-resource|authorization-server)(\/|$)/.test(p) ||
     /^\/(_next|favicon|logo\.svg|w(\/|$)|widget\.js|book(\/|$)|u\/|login(\/|$)|locked(\/|$))/.test(p) ||
     /^\/api\/(widget|webhooks\/|book\/|u\/|t\/|login|cron|health)/.test(p)

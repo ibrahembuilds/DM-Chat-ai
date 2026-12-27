@@ -5,7 +5,7 @@ import path from "node:path";
 // To restore, stop the app and copy the files from a backup folder back into .data.
 
 const KEEP_DAYS = 14;
-const FILES = ["db.json", "knowledge.json", "auth.json", "mcp.json"];
+const FILES = ["db.json", "knowledge.json", "auth.json", "mcp.json", "chatgpt.json"];
 
 const dataDir = () => process.env.DMAICHAT_DATA_DIR ?? path.join(/* turbopackIgnore: true */ process.cwd(), ".data");
 const backupsDir = () => path.join(dataDir(), "backups");

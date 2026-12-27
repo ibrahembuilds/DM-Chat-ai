@@ -1,6 +1,9 @@
 import { generateText, tool } from "ai";
 import { z } from "zod";
 import type { Agent, Db, Provider } from "../types";
+import { updateDb } from "../store";
+import { ChatGptError, resumePlan, type PlanAccount } from "./chatgpt";
+import { planModels } from "./chatgpt-model";
 import { aiErrorText } from "./errors";
 import { callExternalAgent } from "./external";
 import { keyFor, languageModel, OWN_AGENT_MODEL, PROVIDER_PRESETS } from "./providers";
@@ -50,6 +53,13 @@ export async function checkProvider(p: Provider): Promise<ProviderCheck> {
   const key = keyFor(p);
   const bearer: Record<string, string> = key ? { Authorization: `Bearer ${key}` } : {};
   if (p.kind === "webhook") return { ok: true, models: [{ id: OWN_AGENT_MODEL, name: "Your agent" }] };
+  if (p.kind === "chatgpt") {
+    try {
+      return { ok: true, models: await planModels(p.id) };
+    } catch (err) {
+      return { ok: false, rejected: err instanceof ChatGptError, error: err instanceof ChatGptError ? err.message : "Couldn't get ChatGPT's list of models. Try again in a minute." };
+    }
+  }
   if (!key && p.kind !== "compatible") return { ok: false, rejected: true, error: `Paste your ${label} API key first.` };
   try {
     // OpenRouter shows its model list to anyone, so the key needs its own check.
@@ -101,6 +111,8 @@ export async function testModel(p: Provider, model: string, agent?: Agent): Prom
       });
       return { ok: true, ms: Date.now() - started, reply: r.text.slice(0, 80) };
     }
+    // The owner is asking right now, so try even if the plan's limit was reached a moment ago.
+    if (p.kind === "chatgpt") resumePlan(p.id);
     const { text } = await generateText({
       model: languageModel(p, model),
       prompt: "Reply with the single word: ready",
@@ -123,4 +135,15 @@ export function assignToAgents(db: Db, provider: Provider, model: string, agentI
   const current = db.settings.assistant;
   const works = current.model && db.providers.some((p) => p.id === current.providerId);
   if (!works && provider.kind !== "webhook") db.settings.assistant = { providerId: provider.id, model };
+}
+
+/** Puts a ChatGPT account that just signed in on the list in Settings → AI. */
+export function connectPlan(account: PlanAccount): Provider {
+  return updateDb((db) => {
+    const had = db.providers.find((p) => p.id === account.id);
+    if (had) return had;
+    const added: Provider = { id: account.id, kind: "chatgpt", name: PROVIDER_PRESETS.chatgpt.label, apiKey: "" };
+    db.providers.push(added);
+    return added;
+  });
 }
