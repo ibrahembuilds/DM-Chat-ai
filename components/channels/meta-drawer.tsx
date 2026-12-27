@@ -151,7 +151,8 @@ export function MetaDrawer({ channel, data, onData, onClose }: { channel: MetaCh
         <Step n={3} title="Send a test message" state={c?.lastEventAt ? "done" : c && data.verifiedAt ? "now" : "later"}>
           <p className="text-[13px] text-muted">
             {guide.test} It shows up in the Inbox within seconds.{" "}
-            {channel !== "whatsapp" && "Until Meta approves your app, only people with a role on it (App roles) can reach you this way."}
+            {channel === "instagram" && "Nothing arrives? Publish your Meta app first: Meta sends real messages only to published apps."}
+            {channel === "messenger" && "Until Meta approves your app, only people with a role on it (App roles) can reach you this way."}
           </p>
           {c?.lastEventAt && <p className="text-[13px] text-ok">It works. Last message {timeAgo(c.lastEventAt) === "now" ? "just now" : `${timeAgo(c.lastEventAt)} ago`}.</p>}
         </Step>
@@ -160,7 +161,9 @@ export function MetaDrawer({ channel, data, onData, onClose }: { channel: MetaCh
           <p className="text-[13px] text-muted">
             {channel === "whatsapp"
               ? "Add your own phone number in WhatsApp → API Setup and publish the app. The test number only writes to people you add."
-              : "Publish your Meta app and ask for Advanced Access in App Review. Meta sends messages from people without a role on your app only after that."}{" "}
+              : channel === "instagram"
+                ? "Publish your Meta app. If it only serves your own Instagram account, Meta doesn't ask for App Review. Reacting to comments is the exception: that needs Advanced Access, which does."
+                : "Publish your Meta app and ask for Advanced Access in App Review. Meta sends messages from people without a role on your app only after that."}{" "}
             You can answer people for 24 hours after their last message. Meta also asks you to tell people when they&apos;re talking to an automated assistant, and some places (California, Germany) require it by law.
           </p>
         </Step>

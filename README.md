@@ -142,6 +142,7 @@ To restore: `docker compose down`, copy the files from a backup folder back into
 
 - **Run one copy.** Data is one file on disk, and the login and chat rate limits live in memory. Two copies behind a load balancer would overwrite each other.
 - **Not for serverless hosting** (Vercel, Netlify, Lambda): they don't keep files between requests, so the data would disappear. Use a server, or swap `lib/store.ts` for a database (see AGENTS.md).
+- **With Coolify:** add a **Public Repository**, choose the **Dockerfile** build pack and port `3000`, and set your https domain, `DMAICHAT_PASSWORD` and `DMAICHAT_URL`. Two settings protect your data: under **Persistent Storage** add a **Volume Mount** with the destination `/app/.data` (without it, every update starts empty), and set **Container naming** to **Consistent name (no rolling updates)**, because Coolify otherwise runs the old and the new copy side by side during an update.
 - **Without Docker:** `npm ci && npm run build && npm start` with Node 22.12+, behind the same Caddy setup. Set `DMAICHAT_REQUIRE_PASSWORD=1` so it stays locked until a password is set, and run it with a process manager (systemd, pm2).
 
 ## How it works
@@ -185,7 +186,7 @@ Then open **Channels → Connect** and follow the four steps on screen:
 1. **Paste the keys** from your app at [developers.facebook.com/apps](https://developers.facebook.com/apps). They're checked with Meta right away, and you see which account they belong to.
 2. **Tell Meta where to send messages**: copy the callback URL and verify token into your Meta app, and tick the events the screen lists.
 3. **Send a test message.** The channel says **Live** only after a real message has arrived.
-4. **Open it to all customers.** Until you do this, only people with a role on your Meta app can reach your agents. Instagram and Messenger need Meta's App Review (Advanced Access) and a published app. WhatsApp needs your own number and a published app.
+4. **Open it to all customers.** Publish your Meta app. **Instagram:** needs a verified business to publish, but no App Review if the app only serves your own account, except for comments, which need Advanced Access ([Meta's table](https://developers.facebook.com/documentation/instagram-platform/app-review)). **Messenger:** App Review (Advanced Access); until then only people with a role on your Meta app can reach your agents. **WhatsApp:** your own number.
 
 Rules Meta sets, which the app follows for you:
 
