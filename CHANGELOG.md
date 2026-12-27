@@ -14,6 +14,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   and errors say what to do about them.
 - **Automation templates**, and a "things to fix" list in the editor. Steps light up on the canvas as you test.
 - Messages that couldn't be delivered say why in the Inbox, with **Try again**.
+- **One command to deploy next to your other sites** when Traefik already serves them (`scripts/deploy-behind-traefik.sh`).
 - GitHub Actions CI: typecheck, lint, tests and a production build on every push and pull request.
 - Issue forms (bug report, feature request) and a pull request template.
 - This changelog.

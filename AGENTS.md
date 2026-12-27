@@ -34,6 +34,7 @@ AI keys (OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible serve
 | `lib/auth.ts` + `proxy.ts` + `app/login` | Optional app password: signed session cookie; `isPublicPath()` lists what customers use without logging in |
 | `lib/backup.ts` + `app/api/health` + `app/locked` | Daily backups (`.data/backups/<date>/`, 14 kept, run by the scheduler), the health check, and the page shown while a server has no password (`DMAICHAT_REQUIRE_PASSWORD=1`) |
 | `Dockerfile` + `docker-compose.yml` + `.env.example` | Production: a standalone build (`BUILD_STANDALONE=1`) run as a non-root user, locked until `DMAICHAT_PASSWORD` is set. Deployment steps are in the README |
+| `scripts/deploy-behind-traefik.sh` + `docker-compose.traefik.yml` | Deploy and update on a server where Traefik already serves other sites (e.g. Coolify's). Reads the proxy's settings and changes nothing if a check fails |
 | `lib/channels/webhook.ts` | Checks Meta's signature and turns an Instagram, Messenger or WhatsApp webhook into `InboundEvent`s and message receipts |
 | `lib/channels/inbound.ts` | Saves events first (so none is lost on a restart, none handled twice), then runs each through the engine and sends the answer |
 | `lib/channels/deliver.ts` + `lib/deliver.ts` | Sends what hasn't gone out yet, within Meta's limits (length, buttons, 24-hour window). `deliverReplies()` is the one way out for every channel |

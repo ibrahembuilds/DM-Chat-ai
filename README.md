@@ -142,7 +142,14 @@ To restore: `docker compose down`, copy the files from a backup folder back into
 
 - **Run one copy.** Data is one file on disk, and the login and chat rate limits live in memory. Two copies behind a load balancer would overwrite each other.
 - **Not for serverless hosting** (Vercel, Netlify, Lambda): they don't keep files between requests, so the data would disappear. Use a server, or swap `lib/store.ts` for a database (see AGENTS.md).
-- **With Coolify:** add a **Public Repository**, choose the **Dockerfile** build pack and port `3000`, and set your https domain, `DMAICHAT_PASSWORD` and `DMAICHAT_URL`. Two settings protect your data: under **Persistent Storage** add a **Volume Mount** with the destination `/app/.data` (without it, every update starts empty), and set **Container naming** to **Consistent name (no rolling updates)**, because Coolify otherwise runs the old and the new copy side by side during an update.
+- **Traefik already serves your sites (Coolify installs it):** ports 80 and 443 are taken, so skip Caddy. Point your domain at the server, then run this as root. It joins the Traefik you have, asks for a password once, and leaves your other sites alone:
+
+  ```bash
+  git clone https://github.com/ibrahembuilds/DM-Chat-ai.git /opt/dm-ai-chat && bash /opt/dm-ai-chat/scripts/deploy-behind-traefik.sh chat.yourbusiness.com
+  ```
+
+  To update: `cd /opt/dm-ai-chat && git pull && bash scripts/deploy-behind-traefik.sh`. The app won't show up in Coolify's dashboard.
+- **From Coolify's dashboard instead:** add a **Public Repository**, choose the **Dockerfile** build pack and port `3000`, and set your https domain, `DMAICHAT_PASSWORD` and `DMAICHAT_URL`. Two settings protect your data: under **Persistent Storage** add a **Volume Mount** with the destination `/app/.data` (without it, every update starts empty), and set **Container naming** to **Consistent name (no rolling updates)**, because Coolify otherwise runs the old and the new copy side by side during an update.
 - **Without Docker:** `npm ci && npm run build && npm start` with Node 22.12+, behind the same Caddy setup. Set `DMAICHAT_REQUIRE_PASSWORD=1` so it stays locked until a password is set, and run it with a process manager (systemd, pm2).
 
 ## How it works

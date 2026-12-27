@@ -1,0 +1,32 @@
+# For a server where Traefik already serves your sites (Coolify installs one).
+# Start and update it with:  bash scripts/deploy-behind-traefik.sh chat.yourbusiness.com
+# The script fills in .env. No port is opened: only Traefik can reach the app.
+name: dm-ai-chat
+services:
+  app:
+    build: .
+    image: dm-ai-chat
+    environment:
+      DMAICHAT_PASSWORD: ${DMAICHAT_PASSWORD:?Set DMAICHAT_PASSWORD in .env (at least 8 characters)}
+      DMAICHAT_URL: https://${DMAICHAT_DOMAIN:?Set DMAICHAT_DOMAIN in .env}
+      DMAICHAT_NO_SAMPLES: ${DMAICHAT_NO_SAMPLES:-1}
+    volumes:
+      - ./.data:/app/.data
+    networks: [proxy]
+    restart: unless-stopped
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${PROXY_NETWORK:-coolify}
+      traefik.http.services.dm-ai-chat.loadbalancer.server.port: "3000"
+      traefik.http.routers.dm-ai-chat.rule: Host(`${DMAICHAT_DOMAIN}`)
+      traefik.http.routers.dm-ai-chat.entrypoints: ${PROXY_HTTPS:-https}
+      traefik.http.routers.dm-ai-chat.tls.certresolver: ${PROXY_RESOLVER:-letsencrypt}
+      # http:// goes to https://
+      traefik.http.routers.dm-ai-chat-http.rule: Host(`${DMAICHAT_DOMAIN}`)
+      traefik.http.routers.dm-ai-chat-http.entrypoints: ${PROXY_HTTP:-http}
+      traefik.http.routers.dm-ai-chat-http.middlewares: dm-ai-chat-https
+      traefik.http.middlewares.dm-ai-chat-https.redirectscheme.scheme: https
+networks:
+  proxy:
+    name: ${PROXY_NETWORK:-coolify}
+    external: true
