@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAgent } from "@/lib/ai/run-agent";
 import { __resetGoogleCache } from "@/lib/booking/google";
 import { buildInstructions } from "@/lib/ai/prompt";
+import { dmText } from "@/lib/ai/text";
+import { calendarFor } from "@/lib/booking/calendar";
+import { resolveTime, timesNamed, upcomingTimes } from "@/lib/booking/chat";
+import { slotLabel } from "@/lib/booking/time";
 import { handleIncoming, processIncoming } from "@/lib/engine";
 import { readDb } from "@/lib/store";
 import type { Db } from "@/lib/types";
@@ -110,12 +114,106 @@ describe("tests never book for real", () => {
   });
 });
 
+/** Connects the setter to a model that answers with these turns: text, or a tool to call. */
+function model(...turns: (string | { tool: string; args: object })[]) {
+  const asked: { messages: { role: string; content: unknown }[] }[] = [];
+  db.providers = [{ id: "p", kind: "compatible", name: "Test AI", apiKey: "k", baseURL: "https://ai.test/v1" }];
+  for (const a of db.agents) Object.assign(a, { providerId: "p", model: "m" });
+  vi.stubGlobal("fetch", async (_: unknown, init: RequestInit) => {
+    asked.push(JSON.parse(String(init.body)));
+    const t = turns[asked.length - 1];
+    const message = typeof t === "string" ? { role: "assistant", content: t } : { role: "assistant", content: null, tool_calls: [{ id: `c${asked.length}`, type: "function", function: { name: t.tool, arguments: JSON.stringify(t.args) } }] };
+    return Response.json({ id: "1", object: "chat.completion", created: 1, model: "m", choices: [{ index: 0, finish_reason: typeof t === "string" ? "stop" : "tool_calls", message }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
+  });
+  return asked;
+}
+const free = async () => (await upcomingTimes(db, calendarFor(db, "dry"))).map((s) => slotLabel(s, "UTC"));
+
+describe("setter books inside the chat (a real model)", () => {
+  it("knows the real free times before it says anything", async () => {
+    const asked = model("Hi! What brings you here?");
+    await dm("can we do a call?");
+    const [first] = await free();
+    const instructions = JSON.stringify(asked[0].messages[0].content);
+    expect(instructions).toContain(first);
+    expect(instructions).toContain(`Today is ${new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long" }).format(new Date())}`);
+  });
+
+  it("adds buttons when it names a free time without using the tool", async () => {
+    const [first] = await free();
+    model(`Sure! Does ${first} work for you?`);
+    expect(lastAgent(await dm("can we do a call?")).options).toEqual([first]);
+  });
+
+  it("offers the next free times when the day they ask for is full", async () => {
+    model({ tool: "find_times", args: { day: "2020-01-01" } }, "Nothing that day, but here are the next ones.");
+    expect(lastAgent(await dm("1 January?")).options).toHaveLength(3);
+  });
+
+  it("books a time the model wrote out in full, and never one that isn't free", async () => {
+    const [first] = await free();
+    const [weekday, date, month, clock] = first.split(/[ ,]+/);
+    model({ tool: "book_time", args: { time: `${weekday}, ${month} ${date} at ${clock}`, email: "jess@example.com" } }, "You're booked!");
+    expect(lastAgent(await dm("yes, jess@example.com")).booking).toMatchObject({ status: "confirmed" });
+    model({ tool: "book_time", args: { time: "Mon 1 Jan, 03:00", email: "lee@example.com" } }, "Sorry, that one is gone.");
+    expect(lastAgent(await dm("3 at night", "lead.two")).booking).toBeUndefined();
+    expect(db.bookings).toHaveLength(1);
+  });
+
+  it("still answers when the calendar can't be reached", async () => {
+    db.google = { clientId: "cid", clientSecret: "s", refreshToken: "rt", email: "me@gmail.com", calendarId: "primary" };
+    model("Hello!");
+    const ai = globalThis.fetch;
+    vi.stubGlobal("fetch", async (u: string, init: RequestInit) => {
+      if (String(u).includes("google")) throw new TypeError("fetch failed");
+      return ai(u, init);
+    });
+    expect(lastAgent(await dm("hi")).text).toBe("Hello!");
+  });
+});
+
+describe("reading times", () => {
+  const labels = ["Mon 28 Dec, 09:00", "Mon 28 Dec, 16:30", "Tue 29 Dec, 09:00", "Mon 4 Jan, 09:00"];
+  it.each([
+    ["How about Monday at 9 AM or 4:30 PM?", ["Mon 28 Dec, 09:00", "Mon 28 Dec, 16:30"]],
+    ["Tuesday, December 29th, at 09:00?", ["Tue 29 Dec, 09:00"]],
+    ["We're open Monday to Friday, 9:00 to 17:00.", []],
+    ["We're open every day from 9am - 5pm.", []],
+    ["The program costs $9 and has 28 lessons.", []],
+    ["Monday at 9 PM?", []],
+    ["Monday the 4th of January, 09:00?", ["Mon 4 Jan, 09:00"]],
+  ])("%s", (text, found) => expect(timesNamed(text, labels)).toEqual(found));
+
+  it("understands a label, an ISO time and a written-out time", async () => {
+    const port = calendarFor(db, "dry");
+    const [slot] = await upcomingTimes(db, port);
+    const day = new Date(slot);
+    const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o }).format(day);
+    for (const text of [slotLabel(slot, "UTC"), slot, `${f({ weekday: "long" })}, ${f({ month: "long" })} ${f({ day: "numeric" })}th at ${f({ hour: "numeric", minute: "2-digit" })}`]) expect(await resolveTime(db, port, text)).toBe(slot);
+    expect(await resolveTime(db, port, "tomorrow")).toBeNull();
+  });
+});
+
+describe("what the customer reads", () => {
+  const link = "https://cal.com/maya/intro";
+  it.each([
+    [`Pick a time: [Booking Link](${link})`, `Pick a time: ${link}`],
+    ["Here's the booking link: [Booking Link].", `Here's the booking link: ${link}.`],
+    [`Book here: [Booking Link] ${link}`, `Book here: ${link}`],
+    ["Use the [booking link] to pick a time.", `Use the ${link} to pick a time.`],
+    ["It's **$149**, see [the plan](https://x.example/plan)", "It's $149, see the plan: https://x.example/plan"],
+    ["[Photo] noted. 2 * 3 * 4", "[Photo] noted. 2 * 3 * 4"],
+  ])("%s", (text, shown) => expect(dmText(text, link)).toBe(shown));
+});
+
 describe("prompt", () => {
   it("explains booking to the agent only when booking is on", () => {
     const setter = db.agents.find((a) => a.id === "setter")!;
     const convo = db.conversations[0];
     expect(buildInstructions(setter, db.settings, convo, "reply")).toContain("find_times");
     db.settings.booking.enabled = false;
-    expect(buildInstructions(setter, db.settings, convo, "reply")).not.toContain("find_times");
+    const off = buildInstructions(setter, db.settings, convo, "reply");
+    expect(off).not.toContain("find_times");
+    expect(off).toContain(setter.link); // no calendar: share the link instead of inventing times
   });
 });

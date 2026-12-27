@@ -3,7 +3,7 @@ import { findRule, hasWord, processIncoming, resumeFlow } from "@/lib/engine";
 import { newStep } from "@/lib/flows";
 import { readDb } from "@/lib/store";
 import { fillTemplate } from "@/lib/template";
-import { emptyContact } from "@/lib/contacts";
+import { answerFor, emptyContact } from "@/lib/contacts";
 import type { Automation, Db, Step, StepType } from "@/lib/types";
 import { useTempDataDir } from "../knowledge/helpers";
 
@@ -104,5 +104,33 @@ describe("comments and mentions without an automation", () => {
       const r = await send("so cute!", { trigger, customer: trigger });
       expect(r.convo.messages.filter((m) => m.author !== "customer")).toEqual([]);
     }
+  });
+});
+
+describe("answers written like people write them", () => {
+  it("finds the email or phone number inside a sentence", () => {
+    expect(answerFor("email", "sure, it's Kim.Lee+dm@example.co.uk.")).toBe("Kim.Lee+dm@example.co.uk");
+    expect(answerFor("email", "<kim@example.org>")).toBe("kim@example.org");
+    expect(answerFor("email", "إيميلي kim@example.org، شكرا")).toBe("kim@example.org");
+    expect(answerFor("email", "kim at example")).toBeNull();
+    expect(answerFor("phone", "call me on +1 (555) 019-9222 after 5")).toBe("+1 (555) 019-9222");
+    expect(answerFor("phone", "رقمي ٠٥٥١٢٣٤٥٦٧")).toBe("0551234567");
+    expect(answerFor("phone", "in 2 weeks")).toBeNull();
+    expect(answerFor("goal", "  lose 10 kg ")).toBe("lose 10 kg");
+  });
+
+  it("an Ask step saves just the address and goes on", async () => {
+    db.automations = [auto({ keywords: ["go"] }, [step("ask", "q", { question: "Email?", field: "email" }), step("message", "m", { text: "Thanks" })], [["trigger", "q"], ["q", "m"]])];
+    await send("go");
+    await send("no idea what you mean");
+    expect(db.contacts.find((c) => c.handles.instagram === "maya")?.email).toBe("");
+    await send("my email is maya@example.com!");
+    expect(db.contacts.find((c) => c.handles.instagram === "maya")?.email).toBe("maya@example.com");
+    expect(db.conversations.find((c) => c.customer === "maya")?.messages.at(-1)?.text).toBe("Thanks");
+  });
+
+  it("an email typed to an agent is saved even if the agent forgets", async () => {
+    await send("hi, I'm jo@example.com, how much is coaching?", { customer: "jo" });
+    expect(db.contacts.find((c) => c.handles.instagram === "jo")?.email).toBe("jo@example.com");
   });
 });

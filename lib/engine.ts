@@ -3,7 +3,7 @@ import type { BookingMode } from "./booking/chat";
 import { sendDueEmails } from "./booking/email";
 import { enroll } from "./email/sequences";
 import { continueBooking, offerBooking, runGoogleAction, type StepCtx } from "./google-steps";
-import { addTag, emptyContact, findOrCreateContact, saveField, validFor } from "./contacts";
+import { addTag, answerFor, emailIn, emptyContact, findOrCreateContact, saveField } from "./contacts";
 import { CONDITION_LABEL, describeStep, fieldLabel, WAIT_MS } from "./flows";
 import { now, transact, uid } from "./store";
 import { fillTemplate } from "./template";
@@ -433,15 +433,16 @@ async function continueFlow(ctx: Ctx, answer: string) {
   }
 
   if (node.type === "ask") {
-    if (!validFor(flow.waitingFor, value)) {
+    const found = answerFor(flow.waitingFor, value);
+    if (!found) {
       const what = fieldLabel(flow.waitingFor).toLowerCase();
       convo.messages.push(msg("automation", `Hmm, that doesn't look like a valid ${what}. Could you check it and send it again?`));
       convo.flow = flow;
       log("ask", `“${value}” isn't a valid ${what}, so it asked again`);
       return;
     }
-    saveField(contact, flow.waitingFor, value);
-    log("saved", `Saved ${fieldLabel(flow.waitingFor).toLowerCase()}: ${value}`);
+    saveField(contact, flow.waitingFor, found);
+    log("saved", `Saved ${fieldLabel(flow.waitingFor).toLowerCase()}: ${found}`);
     return walk(ctx, rule, next(rule, node.id, "out"));
   }
   return walk(ctx, rule, next(rule, node.id, "out"));
@@ -521,6 +522,12 @@ async function agentReply(ctx: Ctx) {
     log("human", why);
     return;
   }
+  // Don't count on the model to save an email they typed: booking and follow-ups need it.
+  const typed = contact.email ? null : emailIn([...convo.messages].reverse().find((m) => m.author === "customer")?.text ?? "");
+  if (typed) {
+    saveField(contact, "email", typed);
+    log("saved", `Saved email: ${typed}`);
+  }
   const r = await runAgent(db, agent, convo, "reply", contact, ctx.booking);
   // You answered while the agent was still thinking: your reply counts, so its reply is dropped.
   if ((convo.status as Conversation["status"]) === "needs_you" && !r.booking) {
@@ -545,8 +552,10 @@ async function agentReply(ctx: Ctx) {
     log("stage", `${agent.name} moved the lead to ${STAGE_LABEL[r.stage]}`);
   }
   if (r.note) convo.notes = r.note;
-  for (const [field, value] of Object.entries(r.contact ?? {})) {
-    if (!value) continue;
+  for (const [field, said] of Object.entries(r.contact ?? {})) {
+    // Models sometimes fill in "unknown" or half an address.
+    const value = said && answerFor(field, said);
+    if (!value || contact[field as "email" | "phone" | "name"] === value) continue;
     saveField(contact, field, value);
     log("saved", `${agent.name} saved ${field}: ${value}`);
   }

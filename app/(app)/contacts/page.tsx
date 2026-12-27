@@ -123,13 +123,13 @@ function Contacts() {
       {data && <p className="mt-3 text-xs text-faint">{data.length} contacts</p>}
 
       {open && (open === "new" || selected) && (
-        <ContactDrawer key={open} contact={selected ?? null} onClose={() => setOpen(null)} onSaved={(c) => (refresh(), setOpen(c.id))} onDeleted={() => (setOpen(null), refresh())} />
+        <ContactDrawer key={open} contact={selected ?? null} onClose={() => setOpen(null)} onSaved={() => (refresh(), setOpen(null))} onDeleted={() => (setOpen(null), refresh())} />
       )}
     </div>
   );
 }
 
-function ContactDrawer({ contact, onClose, onSaved, onDeleted }: { contact: ContactRow | null; onClose: () => void; onSaved: (c: Contact) => void; onDeleted: () => void }) {
+function ContactDrawer({ contact, onClose, onSaved, onDeleted }: { contact: ContactRow | null; onClose: () => void; onSaved: () => void; onDeleted: () => void }) {
   const [c, setC] = useState({
     name: contact?.name ?? "",
     email: contact?.email ?? "",
@@ -143,7 +143,7 @@ function ContactDrawer({ contact, onClose, onSaved, onDeleted }: { contact: Cont
 
   async function save() {
     try {
-      const saved = await api<Contact>("/api/contacts", {
+      await api<Contact>("/api/contacts", {
         method: "POST",
         json: {
           ...(contact && { id: contact.id }),
@@ -155,7 +155,7 @@ function ContactDrawer({ contact, onClose, onSaved, onDeleted }: { contact: Cont
           fields: Object.fromEntries(c.fields.filter(([k]) => k.trim()).map(([k, v]) => [k.trim().toLowerCase(), v])),
         },
       });
-      onSaved(saved);
+      onSaved();
     } catch (e) {
       setProblem(errorText(e));
     }
@@ -168,7 +168,7 @@ function ContactDrawer({ contact, onClose, onSaved, onDeleted }: { contact: Cont
           <PersonAvatar name={c.name || "?"} size={36} />
           <div className="min-w-0 flex-1">
             <p className="truncate font-semibold">{contact ? c.name || "Unnamed" : "New contact"}</p>
-            {contact && <p className="text-xs text-muted">Added {timeAgo(contact.createdAt)} ago</p>}
+            {contact && <p className="text-xs text-muted">Added {timeAgo(contact.createdAt) === "now" ? "just now" : `${timeAgo(contact.createdAt)} ago`}</p>}
           </div>
           <button onClick={onClose} aria-label="Close" className="rounded-md p-1.5 text-muted hover:bg-hover">
             <Icon d="M18 6 6 18M6 6l12 12" size={16} />

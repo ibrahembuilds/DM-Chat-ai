@@ -1,7 +1,7 @@
 import nodemailer from "nodemailer";
 import { googleReady } from "../booking/calendar";
 import { GoogleError, sendMail } from "../booking/google";
-import { validFor } from "../contacts";
+import { addressOf, validFor } from "../contacts";
 import type { Contact, Db } from "../types";
 
 // One way to send email, whichever service the owner picked in Settings → Email:
@@ -50,6 +50,18 @@ const NOT_READY: Record<Db["email"]["provider"], string> = {
 export function canEmail(c: Contact, bulk: boolean) {
   if (!c.email || !validFor("email", c.email)) return false;
   return !bulk || (c.emailStatus !== "unsubscribed" && c.emailStatus !== "bounced");
+}
+
+/** Addresses that unsubscribed or bounced. The same person can be saved twice (Instagram and email), and either one counts. */
+const blockedAddresses = (db: Db) => new Set(db.contacts.filter((c) => c.email && !canEmail(c, true)).map(addressOf));
+
+/** Can this person get a campaign or sequence? Checks their address, not just this contact. */
+export const canBulkEmail = (db: Db, c: Contact) => canEmail(c, true) && !blockedAddresses(db).has(addressOf(c));
+
+/** The people in a list who can get bulk email, each address once. */
+export function bulkRecipients(db: Db, contacts: Contact[]): Contact[] {
+  const seen = blockedAddresses(db);
+  return contacts.filter((c) => canEmail(c, true) && !seen.has(addressOf(c)) && seen.add(addressOf(c)));
 }
 
 /** Bulk emails sent in the last 24 hours. */

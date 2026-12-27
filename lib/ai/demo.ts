@@ -1,6 +1,7 @@
 import { BookingError, createBooking } from "../booking/book";
 import { calendarFor } from "../booking/calendar";
-import { emailIn, label, offerTimes, resolveTime, type BookingMode } from "../booking/chat";
+import { emailIn } from "../contacts";
+import { label, offerTimes, resolveTime, type BookingMode } from "../booking/chat";
 import { searchKnowledge } from "../knowledge/search";
 import { detectLanguage, tokenize } from "../knowledge/text";
 import type { Agent, Contact, Conversation, Db, Settings } from "../types";

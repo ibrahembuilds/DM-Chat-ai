@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { invalidJson, readJson } from "@/lib/http";
+import { isLocalAddress, invalidJson, readJson } from "@/lib/http";
 
 const req = (body: string) => new Request("http://x/api", { method: "POST", body, headers: { "content-type": "application/json" } });
 
@@ -17,5 +17,12 @@ describe("readJson", () => {
     const r = invalidJson();
     expect(r.status).toBe(400);
     expect((await r.json()).error).toMatch(/wasn't valid/);
+  });
+});
+
+describe("isLocalAddress", () => {
+  it("knows which addresses customers can't open", () => {
+    for (const a of ["http://localhost:3000", "http://127.0.0.1:3000", "http://192.168.1.20", "http://172.20.0.3", "http://10.0.0.5", "http://[::1]:3000", "http://mac.local:3000", ""]) expect(isLocalAddress(a), a).toBe(true);
+    for (const a of ["https://chat.example.com", "http://203.0.113.9:3000", "https://172.example.com", "https://fc-coaching.com"]) expect(isLocalAddress(a), a).toBe(false);
   });
 });

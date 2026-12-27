@@ -132,14 +132,19 @@ export async function syncInbox(db: Db): Promise<number> {
     throw err;
   }
   const ids = [...new Set((history.history ?? []).flatMap((h) => (h.messagesAdded ?? []).map((a) => a.message.id)))];
-  if (history.historyId) g.historyId = history.historyId;
 
   let count = 0;
   for (const id of ids) {
-    const e = parseGmailMessage(await gmailGet<GmailMessage>(g, `messages/${encodeURIComponent(id)}?format=full`));
+    // Never handle the same email twice: after a problem halfway, the ones already done come by again.
+    if (db.conversations.some((c) => c.channel === "email" && c.messages.some((m) => m.author === "customer" && m.emailId === id))) continue;
+    const full = await gmailGet<GmailMessage>(g, `messages/${encodeURIComponent(id)}?format=full`).catch((err) => {
+      if (err instanceof GoogleError && /\(404/.test(err.message)) return null; // deleted before we read it
+      throw err;
+    });
+    if (!full) continue;
+    const e = parseGmailMessage(full);
     if (shouldSkip(e, g.email)) continue;
-    // Never handle the same email twice.
-    if (db.conversations.some((c) => c.channel === "email" && c.messages.some((m) => m.author === "customer" && m.emailId === e.id))) continue;
+    // An email that can't be handled is skipped, not tried again every minute.
     const r = await processIncoming(
       db,
       {
@@ -150,12 +155,15 @@ export async function syncInbox(db: Db): Promise<number> {
         email: { threadId: e.threadId, messageId: e.messageId, subject: e.subject, references: e.references, name: e.fromName },
       },
       { booking: { calendar: "live" } },
-    );
+    ).catch((err) => (console.error("[email inbox]", err), null));
+    if (!r) continue;
     const mine = r.convo.messages.findLast((m) => m.author === "customer");
     if (mine) mine.emailId = e.id;
     await deliverEmailReplies(db, r.convo);
     count++;
   }
+  // Only now: if anything above failed, the next run starts from the same place and no email is lost.
+  if (history.historyId) g.historyId = history.historyId;
   return count;
 }
 

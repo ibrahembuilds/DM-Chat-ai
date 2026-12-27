@@ -1,6 +1,7 @@
 import { BookingError, createBooking } from "./booking/book";
 import { calendarFor, googleReady } from "./booking/calendar";
-import { emailIn, label, offerTimes, resolveTime, type BookingMode } from "./booking/chat";
+import { label, offerTimes, resolveTime, type BookingMode } from "./booking/chat";
+import { emailIn } from "./contacts";
 import { textToHtml } from "./booking/email";
 import { GoogleError, appendRow, canUseSheets, insertOwnerEvent } from "./booking/google";
 import { renderTemplate } from "./email/render";

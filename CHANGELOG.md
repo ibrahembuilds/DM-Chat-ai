@@ -20,6 +20,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - **"Connect your AI" is now a required step in Get started.** It's done when a switched-on agent uses a connected AI, not when a key is saved.
+- **Agents start every reply from your real free times** and today's date when booking is on, and a time they name gets a button.
+  Smaller models used to make times up. With booking off, they share your booking link instead.
+- Replies are sent as plain text: no `**stars**`, and a link instead of `[Booking Link]`.
+- The Email screen warns you when links in your emails (unsubscribe included) point to an address only this computer can open.
 - One slow AI reply no longer keeps other customers waiting: each chat has its own queue.
 - Automations made with "Build with AI" or a template start switched off, so nothing goes live untested.
 - An automation with a matching keyword now wins over one that answers everything, whatever order they're in.
@@ -38,6 +42,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The automation editor could say "Unsaved changes" right after opening, and showed long automations too small to read.
 - **Build with AI** and the agent coach often failed on OpenRouter and OpenAI-compatible servers: the model was asked for JSON but never told
   which fields. It now gets the exact format, and models that can't take one get it in the prompt.
+- "Cancel the call" did nothing right after moving a call: it was still pointing at the old one.
+- Someone saved twice with one email address got a campaign twice, and unsubscribing covered only one of the two.
+- An email from someone already in Contacts created a second contact, so sequences kept going after they replied.
+- A new email could be missed for good if the connection dropped, or another email was deleted, while the inbox was being read.
+- A tag typed in Contacts didn't start the sequence for that tag.
+- "Ask & save" refused an answer like "sure, it's jess@example.com". It now saves the address or number in the sentence.
+- Contacts accepted email addresses with typos, and its drawer stayed open after saving.
 - "Fit" in the automation editor put the first and last steps right on the edges, and the test panel didn't scroll to new replies.
 - The Channels page was wider than the screen on phones.
 - Security updates for dependencies (`npm audit`: 0 known vulnerabilities).

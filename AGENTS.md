@@ -43,6 +43,7 @@ AI keys (OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible serve
 | `lib/contacts.ts` | Finding/creating contacts, saving fields and tags |
 | `lib/ai/builder.ts` | "Build with AI": turns a plain-language request into automations (plus a no-key demo parser) |
 | `lib/ai/run-agent.ts` | Runs one agent turn with the AI SDK, including its tools (`handoff_to_human`, `update_lead`) |
+| `lib/ai/text.ts` | `dmText()`: what a model wrote → the plain text a customer sees (no markdown, no link placeholders) |
 | `lib/ai/prompt.ts` | Builds the system prompt for an agent. Change this to change how all agents behave |
 | `lib/ai/providers.ts` | Turns a saved provider + model ID into an AI SDK model. Add new providers here |
 | `lib/ai/connect.ts` + `components/ai/` | Checks a key with its provider, lists the models it can use, sends a test message, and puts agents on it |
@@ -73,7 +74,7 @@ AI keys (OpenAI, Anthropic, OpenRouter, DeepSeek, or any OpenAI-compatible serve
 | `lib/email/inbox.ts` | Email inbox: reads new Gmail messages every minute into Inbox chats and emails replies in the same thread |
 | `lib/email/campaigns.ts` + `sequences.ts` | Campaigns (audience, batches, opens/clicks) and sequences (series with waits, stop rules) run by the scheduler |
 | `app/(app)/email` + `components/email/` + `app/api/email/**` + `app/u/` + `app/api/t/` | Email screen (templates, campaigns, sequences), Settings → Email, unsubscribe page, tracking |
-| `lib/booking/chat.ts` | Offering times as buttons and reading the one a customer tapped (agent tools + demo mode) |
+| `lib/booking/chat.ts` | Offering times as buttons and reading the one a customer tapped (agent tools + demo mode). `upcomingTimes()` goes into every prompt, `timesNamed()` adds the buttons |
 | `app/api/google/**`, `app/api/book/**`, `app/api/bookings` | Connect Google, the public booking + manage pages' API, the owner's Bookings list |
 | `app/book/**` + `app/(app)/bookings` + `components/booking/` | Public booking and manage pages, Bookings screen, Settings cards |
 | `lib/client.ts` | Browser helpers: `api()`, `usePoll()`, `useAgents()` |
@@ -115,7 +116,8 @@ npm run build       # production build
 - **After an `await` inside `transact()`, look things up again** (`db.conversations.find…`) if another lane could have removed or changed them.
 - **`readDb()` returns the shared in-memory copy.** Never change it outside `updateDb()`/`transact()`; clone it (`structuredClone`) for throwaway runs.
 - **Tests never book, email or reach the internet.** Agents get a `dry` calendar unless a real channel passes `{ calendar: "live" }` (only `handleIncoming` and the scheduler do). `tests/setup.ts` makes any un-stubbed `fetch` fail.
-- **Bulk email only through `sendEmail(db, mail, { bulk: true })`** with an `unsubscribeUrl`, and only to `canEmail(contact, true)` people. Email keys go to the browser only through `publicEmail()`.
+- **One person, one address.** The same email can be on two contacts. Compare people with `addressOf()`, pick campaign recipients with `bulkRecipients()`.
+- **Bulk email only through `sendEmail(db, mail, { bulk: true })`** with an `unsubscribeUrl`, and only to `canBulkEmail(db, contact)` people. Email keys go to the browser only through `publicEmail()`.
 - **Channel tokens and app secrets stay on the server.** Send connections to the browser only through `publicChannels()`.
 - **Webhooks are checked on the raw bytes** (`verifySignature()`), before the JSON is read, and answered right away. Never do AI work before answering Meta.
 - **Google secrets stay on the server.** Send the connection to the browser only through `publicGoogle()`.

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetGoogleCache } from "@/lib/booking/google";
 import { canReadMail } from "@/lib/booking/google";
 import { deliverEmailReplies, parseGmailMessage, shouldSkip, stripQuoted, syncInbox } from "@/lib/email/inbox";
+import { emptyContact } from "@/lib/contacts";
 import { processIncoming } from "@/lib/engine";
 import { readDb } from "@/lib/store";
 import type { Db } from "@/lib/types";
@@ -56,6 +57,42 @@ describe("reading an email", () => {
 });
 
 describe("email inbox", () => {
+  it("a network problem halfway never loses an email", async () => {
+    await syncInbox(db);
+    inbox = [gmailMessage({ id: "m1" }), gmailMessage({ id: "m2", from: "Lee <lee@example.com>" })];
+    const working = globalThis.fetch;
+    vi.stubGlobal("fetch", async (u: string, init?: RequestInit) => {
+      if (String(u).includes("messages/m2")) throw new TypeError("fetch failed");
+      return working(u, init);
+    });
+    await expect(syncInbox(db)).rejects.toThrow("fetch failed");
+    expect(db.google.historyId).toBe("100"); // Gmail is asked again from the same place
+    vi.stubGlobal("fetch", working);
+    await syncInbox(db);
+    const emails = db.conversations.filter((c) => c.channel === "email");
+    expect(emails.map((c) => c.customer).sort()).toEqual(["jess@example.com", "lee@example.com"]);
+    expect(emails.every((c) => c.messages.filter((m) => m.author === "customer").length === 1)).toBe(true); // and nobody is answered twice
+  });
+
+  it("knows someone who's already in Contacts, instead of adding them again", async () => {
+    db.contacts.push(emptyContact({ id: "jess", name: "Jess M", email: "Jess@Example.com", tags: ["vip"] }));
+    const before = db.contacts.length;
+    await syncInbox(db);
+    inbox = [gmailMessage()];
+    await syncInbox(db);
+    expect(db.contacts).toHaveLength(before);
+    expect(db.conversations.find((c) => c.channel === "email")!.contactId).toBe("jess");
+    expect(db.contacts.find((c) => c.id === "jess")).toMatchObject({ name: "Jess M", handles: { email: "jess@example.com" } });
+  });
+
+  it("skips an email you deleted before it was read", async () => {
+    await syncInbox(db);
+    inbox = [gmailMessage({ id: "gone" }), gmailMessage({ id: "m2" })];
+    const working = globalThis.fetch;
+    vi.stubGlobal("fetch", async (u: string, init?: RequestInit) => (String(u).includes("messages/gone") ? new Response(JSON.stringify({ error: { message: "Not found", code: 404 } }), { status: 404 }) : working(u, init)));
+    expect(await syncInbox(db)).toBe(1);
+  });
+
   let db: Db;
   let sent: { url: string; body: string }[];
   let inbox: unknown[];

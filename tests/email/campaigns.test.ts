@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyContact } from "@/lib/contacts";
 import { audienceContacts, campaignStats, newCampaign, sendCampaignBatch, startCampaign, trackClick, trackOpen } from "@/lib/email/campaigns";
-import { sign } from "@/lib/email/links";
+import { sign, unsubscribeContact } from "@/lib/email/links";
 import { readDb } from "@/lib/store";
 import type { Db } from "@/lib/types";
 import { useTempDataDir } from "../knowledge/helpers";
@@ -38,6 +38,30 @@ describe("audience", () => {
     expect(ids(audienceContacts(db, { tags: ["vip"], stages: ["qualified"], channels: [], match: "any" }))).toEqual(["a", "b"]);
     expect(ids(audienceContacts(db, { tags: ["lead"], stages: ["qualified"], channels: [], match: "all" }))).toEqual(["b"]);
     expect(ids(audienceContacts(db, { tags: [], stages: [], channels: ["instagram"], match: "any" }))).toEqual(["a"]);
+  });
+});
+
+describe("the same person saved twice (once per channel)", () => {
+  beforeEach(() => {
+    db.contacts.push(emptyContact({ id: "a2", name: "Ann again", email: "Ann@X.com", tags: ["lead"], handles: { messenger: "ann2" } }));
+  });
+
+  it("gets one email, not two", () => {
+    expect(ids(audienceContacts(db, { tags: [], stages: [], channels: [], match: "any" }))).toEqual(["a", "b"]);
+  });
+
+  it("is left out completely once they unsubscribe from either one", async () => {
+    unsubscribeContact(db, sign(db, "u:a2"));
+    expect(ids(audienceContacts(db, { tags: [], stages: [], channels: [], match: "any" }))).toEqual(["b"]);
+  });
+
+  it("isn't emailed by a campaign that was already queued when they unsubscribed", async () => {
+    const c = newCampaign(db.templates[0].id);
+    db.campaigns.push(c);
+    startCampaign(db, c.id);
+    unsubscribeContact(db, sign(db, "u:a2"));
+    await sendCampaignBatch(db);
+    expect(sent.map((m) => m.to)).toEqual(["bob@x.com"]);
   });
 });
 

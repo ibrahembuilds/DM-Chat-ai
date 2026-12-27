@@ -16,7 +16,7 @@ export async function POST(req: Request) {
   if (!body) return invalidJson();
   if (body.action === "start-fresh") {
     const { backup } = startFresh();
-    return Response.json({ ok: true, backup: backup.split(/[\/]/).slice(-2).join("/") });
+    return Response.json({ ok: true, backup: backup.split(/[\\/]/).slice(-2).join("/") });
   }
   if (body.action === "dismiss" || body.action === "show") {
     updateDb((db) => void (db.settings.setup = { ...db.settings.setup, dismissed: body.action === "dismiss" }));

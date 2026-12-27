@@ -1,4 +1,4 @@
-import { publicOrigin } from "../http";
+import { isLocalAddress, publicOrigin } from "../http";
 import type { Booking, Db } from "../types";
 import { googleReady } from "./calendar";
 import { canReadMail, canUseSheets } from "./google";
@@ -11,9 +11,14 @@ export const siteOrigin = (db: Db, req: Request) => (db.settings.booking.siteUrl
 /** Where Google sends the owner back after they approve. Must match the URL added in Google Cloud. */
 export const redirectUri = (db: Db, req: Request) => `${siteOrigin(db, req)}/api/google/callback`;
 
-/** Remember the public address the first time we see one, so emails sent later have working links. */
+/**
+ * Remember the public address, so emails sent later have working links. A saved localhost address makes way for a real one
+ * (set up at home, then moved to a server). Only call it from the owner's own requests: anyone can put any address in theirs.
+ */
 export function rememberSite(db: Db, req: Request) {
-  if (!db.settings.booking.siteUrl) db.settings.booking.siteUrl = publicOrigin(req);
+  const saved = db.settings.booking.siteUrl;
+  const seen = publicOrigin(req);
+  if (!saved || (isLocalAddress(saved) && !isLocalAddress(seen))) db.settings.booking.siteUrl = seen;
 }
 
 /** The Google connection as the browser may see it: never the secret or tokens. */
