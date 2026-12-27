@@ -2,15 +2,18 @@ import { generateText, isStepCount, tool, type ModelMessage } from "ai";
 import { z } from "zod";
 import { BookingError, createBooking } from "../booking/book";
 import { calendarFor } from "../booking/calendar";
-import { label, offerTimes, resolveTime, type BookingMode } from "../booking/chat";
+import { label, offerTimes, resolveTime, timesNamed, upcomingTimes, type BookingMode } from "../booking/chat";
 import { libraryLanguages, searchKnowledge } from "../knowledge/search";
 import type { Passage } from "../knowledge/types";
 import { KNOWLEDGE_LIMITS } from "../knowledge/types";
 import type { Agent, Booking, Contact, Conversation, Db, Stage } from "../types";
 import { STAGES } from "../types";
 import { demoBooking, demoReply } from "./demo";
+import { aiErrorText } from "./errors";
+import { callExternalAgent, externalRequest } from "./external";
 import { buildInstructions } from "./prompt";
 import { languageModel } from "./providers";
+import { dmText } from "./text";
 
 export interface AgentResult {
   text: string;
@@ -50,6 +53,9 @@ function history(convo: Conversation): ModelMessage[] {
     );
 }
 
+/** How long one reply may take. Without a limit, a provider that hangs would leave the customer waiting forever. */
+const REPLY_TIMEOUT = { totalMs: 90_000, stepMs: 60_000 };
+
 /** Is this agent connected to a real model, or running in demo mode? */
 export function agentIsLive(db: Pick<Db, "providers">, agent: Agent) {
   return Boolean(agent.providerId && agent.model && db.providers.some((p) => p.id === agent.providerId));
@@ -74,6 +80,15 @@ export async function runAgent(
     return booked ?? demoReply(agent, db.settings, convo, mode);
   }
 
+  if (provider.kind === "webhook") {
+    try {
+      const r = await callExternalAgent(provider, externalRequest(agent, db.settings, convo, mode, contact, booking.calendar === "dry" || Boolean(booking.test)));
+      return { ...r, demo: false };
+    } catch (err) {
+      return { text: "", handoff: true, demo: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   // Knowledge library: the passages that best match the customer's last two messages.
   const query = convo.messages.filter((m) => m.author === "customer").slice(-2).map((m) => m.text).join(" ");
   const passages = searchKnowledge(query, { agentId: agent.id });
@@ -84,12 +99,18 @@ export async function runAgent(
   // Built only if the agent uses a booking tool.
   let calendar: ReturnType<typeof calendarFor> | undefined;
   const port = () => (calendar ??= calendarFor(db, booking.calendar));
+  // Smaller models often make times up instead of asking the calendar, so every reply starts from real ones.
+  let times: string[] = [];
+  if (mode === "reply" && db.settings.booking.enabled) {
+    times = await upcomingTimes(db, port()).then((t) => t.map((x) => label(db, x)), () => []);
+  }
   try {
     const { text } = await generateText({
       model: languageModel(provider, agent.model),
-      instructions: buildInstructions(agent, db.settings, convo, mode, contact, passages, languages),
+      instructions: buildInstructions(agent, db.settings, convo, mode, contact, passages, languages, { times }),
       messages: history(convo),
       maxRetries: 1,
+      timeout: REPLY_TIMEOUT,
       ...(mode === "reply" && {
         stopWhen: isStepCount(6),
         tools: {
@@ -106,15 +127,15 @@ export async function runAgent(
           }),
           ...(db.settings.booking.enabled && {
             find_times: tool({
-              description: "Find free times for a call on the business's calendar. The customer sees them as buttons.",
+              description: "Get the free times for a call from the business's calendar. Use it every time the customer asks for a call, an appointment or which times are free. They see the times as buttons.",
               inputSchema: z.object({ day: z.string().optional().describe("Only this day, as YYYY-MM-DD in the business's time zone") }),
               execute: async ({ day }) => {
                 try {
-                  const times = await offerTimes(db, port(), day);
-                  result.options = times.map((t) => label(db, t));
-                  return times.length
-                    ? `Free times (${db.settings.booking.timeZone}): ${result.options.join("; ")}. They're shown as buttons; don't list them again.`
-                    : "No free times then. Ask which other day works.";
+                  const onDay = await offerTimes(db, port(), day);
+                  const found = onDay.length ? onDay : await offerTimes(db, port());
+                  result.options = found.map((t) => label(db, t));
+                  if (!found.length) return "There are no free times at all right now. Tell them a teammate will get back to them, and call handoff_to_human.";
+                  return `${onDay.length ? "Free times" : "Nothing free that day. The next free times"} (${db.settings.booking.timeZone}): ${result.options.join("; ")}. The customer sees these as buttons.`;
                 } catch (err) {
                   return `The calendar can't be reached right now (${err instanceof Error ? err.message : "error"}). Share the booking link instead, if there is one.`;
                 }
@@ -180,11 +201,13 @@ export async function runAgent(
         },
       }),
     });
-    result.text = text.trim();
+    result.text = dmText(text, agent.link);
+    // Named a free time without the tool: they still get buttons to tap.
+    if (!result.options?.length && !result.booking) result.options = timesNamed(result.text, times);
     if (!result.text && result.handoff) result.text = "Let me get a teammate to help with this. They'll reply right here shortly.";
     if (used.length) result.sources = sourcesOf(used);
     return result;
   } catch (err) {
-    return { text: "", handoff: true, demo: false, error: err instanceof Error ? err.message : String(err) };
+    return { text: "", handoff: true, demo: false, error: aiErrorText(err) };
   }
 }

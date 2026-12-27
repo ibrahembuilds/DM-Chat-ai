@@ -12,7 +12,7 @@ beforeEach(() => {
 describe("data version 5 (booking)", () => {
   it("new data starts with booking off, Google not connected and no bookings", () => {
     const db = readDb();
-    expect(db.version).toBe(6);
+    expect(db.version).toBe(7);
     expect(db.bookings).toEqual([]);
     expect(db.google).toMatchObject({ clientId: "", clientSecret: "", refreshToken: null, email: null, calendarId: "primary" });
     expect(db.settings.booking).toMatchObject({ enabled: false, slug: "peak-form-coaching", lengthMin: 30, gapMin: 10, noticeHours: 4, daysAhead: 30, reminders: true, notifyMe: true });
@@ -35,7 +35,7 @@ describe("data version 5 (booking)", () => {
       }),
     );
     const db = readDb();
-    expect(db.version).toBe(6);
+    expect(db.version).toBe(7);
     expect(db.settings.businessName).toBe("Mia's Studio");
     expect(db.settings.booking.slug).toBe("mias-studio");
     expect(db.bookings).toEqual([]);

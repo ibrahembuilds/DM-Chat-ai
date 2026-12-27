@@ -2,7 +2,7 @@ import type { Audience, Campaign, Contact, Db } from "../types";
 import { CHANNELS, STAGES } from "../types";
 import { sign, siteOf, unsubscribeUrl, verify } from "./links";
 import { renderTemplate } from "./render";
-import { canEmail, EmailError, emailReady, sendEmail, sentToday } from "./send";
+import { bulkRecipients, canBulkEmail, EmailError, emailReady, sendEmail, sentToday } from "./send";
 
 // Email campaigns: one email to a group of contacts, sent in small batches by the scheduler,
 // with opens and clicks counted through signed links.
@@ -30,14 +30,15 @@ export function cleanAudience(v: unknown): Audience {
   };
 }
 
-/** Contacts the audience covers: emailable (not unsubscribed), and matching the filters. */
+/** Contacts the audience covers: matching the filters and emailable (not unsubscribed), each address once. */
 export function audienceContacts(db: Db, a: Audience): Contact[] {
   const chats = (c: Contact) => db.conversations.filter((x) => x.contactId === c.id);
   const tests: ((c: Contact) => boolean)[] = [];
   if (a.tags.length) tests.push((c) => a.tags.some((t) => c.tags.includes(t)));
   if (a.stages.length) tests.push((c) => chats(c).some((x) => a.stages.includes(x.stage)));
   if (a.channels.length) tests.push((c) => a.channels.some((ch) => Boolean(c.handles[ch]) || chats(c).some((x) => x.channel === ch)));
-  return db.contacts.filter((c) => canEmail(c, true) && (tests.length === 0 || (a.match === "all" ? tests.every((t) => t(c)) : tests.some((t) => t(c)))));
+  const matches = (c: Contact) => tests.length === 0 || (a.match === "all" ? tests.every((t) => t(c)) : tests.some((t) => t(c)));
+  return bulkRecipients(db, db.contacts.filter(matches));
 }
 
 /** Freezes the list of people and starts sending (now, or at `at`). */
@@ -79,7 +80,7 @@ export async function sendCampaignBatch(db: Db, now = Date.now(), batch = 10): P
       if (done >= batch) return done;
       if (r.status !== "queued") continue;
       const contact = db.contacts.find((x) => x.id === r.contactId);
-      if (!tpl || !contact || !canEmail(contact, true)) {
+      if (!tpl || !contact || !canBulkEmail(db, contact)) {
         r.status = "skipped";
         continue;
       }

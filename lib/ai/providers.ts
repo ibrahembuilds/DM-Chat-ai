@@ -7,7 +7,8 @@ import type { Provider, ProviderKind, PublicProvider } from "../types";
 
 /**
  * Everything the UI needs to know about each provider type.
- * To add a provider: add a kind in types.ts, a preset here, and a case in languageModel().
+ * To add a provider: add a kind in types.ts, a preset here, a case in languageModel(), and how to list
+ * its models in lib/ai/connect.ts. `models` are suggestions: the live list from your own key wins.
  */
 export const PROVIDER_PRESETS: Record<
   ProviderKind,
@@ -45,14 +46,25 @@ export const PROVIDER_PRESETS: Record<
     needsBaseURL: true,
     models: [],
   },
+  webhook: {
+    label: "My own agent (n8n, Make, your code)",
+    keyUrl: "",
+    envVar: "",
+    needsBaseURL: true,
+    models: [],
+  },
 };
 
+export { OWN_AGENT_MODEL } from "../types";
+
 /** A key saved in the app wins; otherwise fall back to the environment variable. */
-function keyFor(p: Provider) {
+export function keyFor(p: Provider) {
   const env = PROVIDER_PRESETS[p.kind].envVar;
   return p.apiKey || (env ? process.env[env] : "") || "";
 }
 
+// supportsStructuredOutputs: send the JSON schema along. Without it the model only hears "answer in JSON", not which
+// fields. generateJson() (lib/ai/json.ts) handles models that refuse it.
 export function languageModel(p: Provider, modelId: string): LanguageModel {
   const apiKey = keyFor(p);
   switch (p.kind) {
@@ -63,9 +75,11 @@ export function languageModel(p: Provider, modelId: string): LanguageModel {
     case "deepseek":
       return createDeepSeek({ apiKey })(modelId);
     case "openrouter":
-      return createOpenAICompatible({ name: "openrouter", apiKey, baseURL: PROVIDER_PRESETS.openrouter.baseURL! })(modelId);
+      return createOpenAICompatible({ name: "openrouter", apiKey, baseURL: PROVIDER_PRESETS.openrouter.baseURL!, supportsStructuredOutputs: true })(modelId);
     case "compatible":
-      return createOpenAICompatible({ name: "compatible", apiKey, baseURL: p.baseURL ?? "" })(modelId);
+      return createOpenAICompatible({ name: "compatible", apiKey, baseURL: p.baseURL ?? "", supportsStructuredOutputs: true })(modelId);
+    case "webhook":
+      throw new Error("Your own agent only answers chats. Pick an AI model for this.");
   }
 }
 
@@ -74,7 +88,7 @@ export function toPublic(p: Provider): PublicProvider {
   const key = keyFor(p);
   return {
     ...rest,
-    hasKey: Boolean(key) || p.kind === "compatible",
+    hasKey: Boolean(key) || p.kind === "compatible" || p.kind === "webhook",
     keyHint: apiKey ? `••••${apiKey.slice(-4)}` : key ? "from environment" : "",
   };
 }

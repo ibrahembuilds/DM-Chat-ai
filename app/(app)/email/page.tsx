@@ -33,6 +33,15 @@ export default function EmailPage() {
           </Link>
         </p>
       )}
+      {email?.ready && email.siteIsLocal && (
+        <p className="mb-5 rounded-xl border border-line bg-panel px-4 py-3 text-[13px]">
+          Links in your emails, including unsubscribe, point to {email.site}. Only this computer can open that. Before you email customers, put the app online and enter its https address in{" "}
+          <Link href="/settings#booking" className="font-medium underline">
+            Settings
+          </Link>
+          .
+        </p>
+      )}
       <Tabs<Tab> value={tab} onChange={setTab} tabs={[
           { id: "templates", label: "Templates" },
           { id: "campaigns", label: "Campaigns" },

@@ -1,8 +1,9 @@
+import { addressOf } from "../contacts";
 import { WAIT_MS } from "../flows";
-import type { Db, Enrollment, Sequence } from "../types";
+import type { Contact, Db, Enrollment, Sequence } from "../types";
 import { unsubscribeUrl } from "./links";
 import { renderTemplate } from "./render";
-import { canEmail, EmailError, emailReady, sendEmail, sentToday } from "./send";
+import { canBulkEmail, EmailError, emailReady, sendEmail, sentToday } from "./send";
 
 // Email sequences: a series of emails with waits in between. People join when they get a tag,
 // or from an automation step. Each run of the scheduler sends what's due and stops people who replied, booked or bought.
@@ -23,11 +24,17 @@ export const newSequence = (templateId: string, since = Date.now()): Sequence =>
 
 const delay = (s: Sequence, i: number) => (s.steps[i] ? Math.max(0, s.steps[i].amount) * WAIT_MS[s.steps[i].unit] : 0);
 
+/** Can they join? Not without bulk email, and only once: the same address may be saved as two contacts. */
+function canJoin(db: Db, s: Sequence, c: Contact) {
+  if (s.steps.length === 0 || !canBulkEmail(db, c)) return false;
+  const sameAddress = db.contacts.filter((x) => x.email.toLowerCase() === c.email.toLowerCase()).map((x) => x.id);
+  return !s.enrollments.some((e) => sameAddress.includes(e.contactId));
+}
+
 /** Adds someone. False if they can't get bulk email or are already (or were) in it. */
 export function enroll(db: Db, s: Sequence, contactId: string, now = Date.now()): boolean {
   const c = db.contacts.find((x) => x.id === contactId);
-  if (!c || !canEmail(c, true) || s.steps.length === 0) return false;
-  if (s.enrollments.some((e) => e.contactId === contactId)) return false;
+  if (!c || !canJoin(db, s, c)) return false;
   s.enrollments.push({ contactId, step: 0, nextAt: new Date(now + delay(s, 0)).toISOString(), status: "active", startedAt: new Date(now).toISOString() });
   return true;
 }
@@ -35,12 +42,14 @@ export function enroll(db: Db, s: Sequence, contactId: string, now = Date.now())
 /** Why this person should stop getting the sequence, if they should. */
 function stopReason(db: Db, s: Sequence, e: Enrollment): string | null {
   const c = db.contacts.find((x) => x.id === e.contactId);
-  if (!c || !canEmail(c, true)) return "Unsubscribed";
-  const chats = db.conversations.filter((x) => x.contactId === e.contactId);
+  if (!c || !canBulkEmail(db, c)) return "Unsubscribed";
+  // The same address can be on more than one contact (e.g. a new one from Instagram): any of them counts.
+  const them = new Set(db.contacts.filter((x) => addressOf(x) === addressOf(c)).map((x) => x.id));
+  const chats = db.conversations.filter((x) => x.contactId && them.has(x.contactId));
   const since = Date.parse(e.startedAt);
   if (s.stopOn.reply && chats.some((x) => x.messages.some((m) => m.author === "customer" && Date.parse(m.at) > since))) return "Replied";
   if (s.stopOn.won && chats.some((x) => x.stage === "won")) return "Bought";
-  if (s.stopOn.booked && (chats.some((x) => x.stage === "booked") || db.bookings.some((b) => b.contactId === e.contactId && b.status === "confirmed" && Date.parse(b.createdAt) > since)))
+  if (s.stopOn.booked && (chats.some((x) => x.stage === "booked") || db.bookings.some((b) => b.contactId && them.has(b.contactId) && b.status === "confirmed" && Date.parse(b.createdAt) > since)))
     return "Booked a call";
   return null;
 }
@@ -51,7 +60,7 @@ function newByTag(db: Db, s: Sequence) {
   const since = Date.parse(s.activeSince);
   return db.contacts.filter((c) => {
     const at = c.tagsAddedAt?.[s.startTag];
-    return at && Date.parse(at) >= since && !s.enrollments.some((e) => e.contactId === c.id);
+    return at && Date.parse(at) >= since && canJoin(db, s, c);
   });
 }
 

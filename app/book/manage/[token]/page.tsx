@@ -31,7 +31,9 @@ export default function ManagePage() {
 }
 
 function Manage() {
-  const { token } = useParams<{ token: string }>();
+  const { token: linkToken } = useParams<{ token: string }>();
+  // Moving a call makes a new booking with its own token: what they do next is about that one, not the link they opened.
+  const [token, setToken] = useState(linkToken);
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [zone, setZone] = useState("UTC");
@@ -56,7 +58,10 @@ function Manage() {
     setBusy(false);
     if (!r.ok) return setError(data.error);
     // A move creates a new booking with its own link.
-    if (data.token && data.token !== token) window.history.replaceState(null, "", `/book/manage/${data.token}`);
+    if (data.token && data.token !== token) {
+      window.history.replaceState(null, "", `/book/manage/${data.token}`);
+      setToken(data.token);
+    }
     setView(data);
     setMoving(false);
     setTime(null);

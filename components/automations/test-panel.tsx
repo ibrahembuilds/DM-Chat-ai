@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/shell";
 import { Button, Input, Select, cx } from "@/components/ui";
 import { api, errorText, type AgentWithStats } from "@/lib/client";
 import type { TraceKind, TraceLine } from "@/lib/engine";
-import type { Automation, Channel, Contact, Conversation, Trigger } from "@/lib/types";
-import { CHANNELS, CHANNEL_LABEL, STAGE_LABEL } from "@/lib/types";
+import { TRIGGER_CHANNELS } from "@/lib/flows";
+import type { Automation, Channel, Contact, Conversation } from "@/lib/types";
+import { CHANNEL_LABEL, STAGE_LABEL } from "@/lib/types";
 
 // Chat as a customer against the automation you're editing (even unsaved), and see every step it runs.
 // Nothing is saved: the server runs the engine on a throwaway copy.
@@ -32,21 +33,24 @@ const TRACE_ICON: Record<TraceKind, string> = {
   error: "M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
 };
 
-const CHANNEL_FOR: Record<Trigger, Channel> = { comment: "instagram", dm: "instagram", story_reply: "instagram", mention: "instagram" };
-
-export function TestPanel({ automation, agents }: { automation: Automation; agents: AgentWithStats[] }) {
+export function TestPanel({ automation, agents, onRan }: { automation: Automation; agents: AgentWithStats[]; onRan: (nodes: string[]) => void }) {
   const [sandbox, setSandbox] = useState<Sandbox>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [channel, setChannel] = useState<Channel>(CHANNEL_FOR[automation.trigger]);
+  const [channel, setChannel] = useState<Channel>(automation.channels?.[0] ?? TRIGGER_CHANNELS[automation.trigger][0]);
   const [text, setText] = useState(automation.keywords[0]?.toUpperCase() ?? "Hi!");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const first = turns.length === 0;
   const nameOf = (id?: string) => agents.find((a) => a.id === id)?.name ?? "Agent";
 
-  async function send(e: React.FormEvent) {
-    e.preventDefault();
-    if (!text.trim()) return;
+  // Keep the newest answer in view (only this box moves, not the page around it).
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [turns, busy, problem]);
+
+  async function send(text: string) {
+    if (!text.trim() || busy) return;
     setBusy(true);
     setProblem(null);
     try {
@@ -61,6 +65,7 @@ export function TestPanel({ automation, agents }: { automation: Automation; agen
         },
       });
       setSandbox(r.sandbox);
+      onRan(r.trace.flatMap((l) => l.node ?? []));
       setTurns((t) => [...t, { text, trace: r.trace, newMessages: r.sandbox.conversation.messages.slice(before + 1) }]);
       setText("");
     } catch (err) {
@@ -73,6 +78,7 @@ export function TestPanel({ automation, agents }: { automation: Automation; agen
   function reset() {
     setSandbox(null);
     setTurns([]);
+    onRan([]);
     setText(automation.keywords[0]?.toUpperCase() ?? "Hi!");
   }
 
@@ -100,7 +106,7 @@ export function TestPanel({ automation, agents }: { automation: Automation; agen
         )}
       </header>
 
-      <div className="max-h-[520px] min-h-[220px] flex-1 space-y-4 overflow-auto p-4">
+      <div ref={list} className="max-h-[520px] min-h-[220px] flex-1 space-y-4 overflow-auto p-4">
         {first && (
           <p className="text-[13px] text-muted">
             Your first message acts as the trigger ({automation.trigger === "comment" ? "a comment" : automation.trigger === "mention" ? "a story mention" : automation.trigger === "story_reply" ? "a story reply" : "a DM"}).
@@ -126,8 +132,9 @@ export function TestPanel({ automation, agents }: { automation: Automation; agen
                         <button
                           key={o}
                           type="button"
-                          onClick={() => setText(o)}
-                          className="rounded-full border border-line-strong bg-bg px-2.5 py-0.5 text-xs hover:border-text"
+                          onClick={() => send(o)}
+                          disabled={busy || i < turns.length - 1}
+                          className="rounded-full border border-line-strong bg-bg px-2.5 py-0.5 text-xs hover:border-text disabled:pointer-events-none disabled:opacity-50"
                         >
                           {o}
                         </button>
@@ -171,10 +178,15 @@ export function TestPanel({ automation, agents }: { automation: Automation; agen
         </div>
       )}
 
-      <form onSubmit={send} className="space-y-2 border-t border-line p-3">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          send(text);
+        }}
+        className="space-y-2 border-t border-line p-3">
         {first && (
           <Select aria-label="Channel" value={channel} onChange={(e) => setChannel(e.target.value as Channel)} className="h-8 text-[13px]">
-            {CHANNELS.map((c) => (
+            {(automation.channels?.length ? automation.channels : TRIGGER_CHANNELS[automation.trigger]).map((c) => (
               <option key={c} value={c}>
                 Test on {CHANNEL_LABEL[c]}
               </option>

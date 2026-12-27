@@ -15,7 +15,7 @@ describe("Get started checklist", () => {
     const byId = Object.fromEntries(s.steps.map((x) => [x.id, x]));
     expect(byId.business.done).toBe(false);
     expect(byId.test.done).toBe(false);
-    expect(byId.ai).toMatchObject({ done: false, optional: true });
+    expect(byId.ai.done).toBe(false);
     expect(byId.google).toMatchObject({ done: false, optional: true });
     expect(s.dismissed).toBe(false);
     expect(s.required).toBe(s.steps.filter((x) => !x.optional).length);
@@ -27,6 +27,9 @@ describe("Get started checklist", () => {
       db.settings.setup = { tested: true, dismissed: false };
       db.providers.push({ id: "p", kind: "openai", name: "OpenAI", apiKey: "sk-x" });
     });
+    // A saved key that no agent uses isn't "connected" yet.
+    expect(setupStatus(readDb(), 2).steps.find((x) => x.id === "ai")?.done).toBe(false);
+    updateDb((db) => void Object.assign(db.agents[0], { providerId: "p", model: "gpt-x", enabled: true }));
     const s = setupStatus(readDb(), 2);
     const done = s.steps.filter((x) => x.done).map((x) => x.id);
     expect(done).toEqual(expect.arrayContaining(["business", "test", "ai", "knowledge"]));

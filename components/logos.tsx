@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, Globe, Mail, Server } from "lucide-react";
+import { Bot, Globe, Mail, Plug, Server } from "lucide-react";
 import { siAnthropic, siDeepseek, siGmail, siGoogle, siGooglecalendar, siGooglesheets, siInstagram, siMessenger, siOpenrouter, siWhatsapp } from "simple-icons";
 import type { Channel, ProviderKind } from "@/lib/types";
 
@@ -47,6 +47,7 @@ export function ProviderLogo({ kind, size = 18 }: { kind: ProviderKind; size?: n
   const brand = PROVIDER_BRAND[kind];
   // Anthropic's brand color is near-black, so it follows the text color to stay visible in dark mode.
   if (brand) return <BrandSvg brand={brand} size={size} color={kind === "anthropic" ? "currentColor" : undefined} />;
+  if (kind === "webhook") return <Plug size={size} aria-label="Your own agent" />;
   return kind === "openai" ? <Bot size={size} aria-label="OpenAI" /> : <Server size={size} aria-label="OpenAI-compatible server" />;
 }
 

@@ -5,15 +5,16 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { BookingCard } from "@/components/booking/booking-card";
 import { SetupChecklist } from "@/components/setup-checklist";
+import type { replyWindow } from "@/lib/channels/deliver";
 import type { SetupStatus } from "@/lib/setup";
-import { AGENT_HEX, AgentAvatar, Button, ChannelIcon, ChannelTag, PersonAvatar, Select, Textarea, cx } from "@/components/ui";
+import { AGENT_HEX, AgentAvatar, Button, Drawer, ChannelIcon, ChannelTag, PersonAvatar, Select, Textarea, cx } from "@/components/ui";
 import { Icon } from "@/components/shell";
 import { api, errorText, timeAgo, useAgents, usePoll, type AgentWithStats } from "@/lib/client";
-import type { Contact, Conversation, Message, Stage, Status } from "@/lib/types";
+import type { Attachment, Contact, Conversation, Message, Stage, Status } from "@/lib/types";
 import { STAGES, STAGE_LABEL } from "@/lib/types";
 
 type Row = Omit<Conversation, "messages"> & { last: Message | null };
-type Chat = Conversation & { contact: Contact | null };
+type Chat = Conversation & { contact: Contact | null; window: ReturnType<typeof replyWindow> };
 type Filter = "all" | Status;
 
 const FILTERS: { id: Filter; label: string }[] = [
@@ -84,9 +85,23 @@ function Inbox() {
         </div>
 
         <ul className="min-h-0 flex-1 overflow-auto p-2">
+          {!list.data && list.error && <li className="px-4 py-12 text-center text-[13px] text-danger">{list.error}</li>}
           {list.data && rows.length === 0 && (
             <li className="px-4 py-12 text-center text-[13px] text-muted">
-              {filter === "needs_you" ? "Nothing needs you right now." : "No chats yet. Send one from the test console in Channels."}
+              {q ? (
+                `Nobody called “${q}”${filter === "all" ? "" : " here"}.`
+              ) : filter === "needs_you" ? (
+                "Nothing needs you right now."
+              ) : filter === "all" ? (
+                <>
+                  No chats yet.{" "}
+                  <Link href="/channels#test" className="font-medium text-text underline">
+                    Send a test message
+                  </Link>
+                </>
+              ) : (
+                "No chats here."
+              )}
             </li>
           )}
           {rows.map((r) => {
@@ -97,7 +112,7 @@ function Inbox() {
                   onClick={() => setOpenId(r.id)}
                   className={cx("flex w-full gap-3 rounded-lg px-3 py-2.5 text-left transition", openId === r.id ? "bg-hover" : "hover:bg-panel")}
                 >
-                  <span className="relative">
+                  <span className="relative shrink-0 self-start">
                     <PersonAvatar name={r.customer} size={36} />
                     <span className="absolute -right-1 -bottom-1 grid h-[18px] w-[18px] place-items-center rounded-full border border-line bg-bg text-muted">
                       <ChannelIcon channel={r.channel} size={10} />
@@ -156,7 +171,7 @@ function Welcome() {
     return <p className="m-auto p-8 text-center text-[13px] text-muted">Pick a chat on the left.</p>;
   }
   return (
-    <div className="m-auto w-full max-w-md p-8">
+    <div className="m-auto w-full max-w-lg p-8">
       <h2 className="text-lg font-semibold tracking-tight">Get set up</h2>
       <p className="mt-1 mb-5 text-[13px] text-muted">Pick a chat on the left, or finish these steps.</p>
       <SetupChecklist compact />
@@ -164,7 +179,24 @@ function Welcome() {
   );
 }
 
-function Bubble({ m, agent }: { m: Message; agent?: AgentWithStats }) {
+const ATTACHMENT: Record<Attachment["kind"], string> = { photo: "photo", video: "video", audio: "voice message", file: "file", sticker: "sticker", location: "location", post: "post", story: "story" };
+
+/** Links to what the customer sent. They point at Meta and stop working after a while. */
+function Attachments({ items }: { items: Attachment[] }) {
+  const open = items.filter((a) => a.url);
+  if (!open.length) return null;
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1.5">
+      {open.map((a, i) => (
+        <a key={i} href={a.url} target="_blank" rel="noreferrer" className="rounded-full border border-line px-2.5 py-0.5 text-xs font-medium hover:border-text">
+          Open {ATTACHMENT[a.kind]}
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function Bubble({ m, agent, onRetry }: { m: Message; agent?: AgentWithStats; onRetry: () => void }) {
   if (m.author === "system") {
     return (
       <div className="rise flex items-center gap-3 py-1 text-xs text-faint">
@@ -179,10 +211,12 @@ function Bubble({ m, agent }: { m: Message; agent?: AgentWithStats }) {
       <div className="rise flex flex-col items-start">
         {m.context && <span className="mb-1 text-xs text-faint">{m.context}</span>}
         <div dir="auto" className="max-w-[78%] rounded-2xl rounded-bl-md bg-subtle px-3.5 py-2 leading-relaxed whitespace-pre-wrap">{m.text}</div>
+        {m.attachments && <Attachments items={m.attachments} />}
         <span className="mt-1 text-[11px] text-faint">{timeAgo(m.at)}</span>
       </div>
     );
   }
+  const failed = m.deliveryError ?? m.emailError;
   const label = m.author === "agent" ? (agent?.name ?? "Agent") : m.author === "automation" ? "Automation" : "You";
   return (
     <div className="rise flex flex-col items-end">
@@ -230,7 +264,19 @@ function Bubble({ m, agent }: { m: Message; agent?: AgentWithStats }) {
           ))}
         </span>
       )}
-      <span className="mt-1 text-[11px] text-faint">{timeAgo(m.at)}</span>
+      {failed ? (
+        <span role="alert" className="mt-1 max-w-[78%] text-right text-xs text-danger">
+          Not delivered: {failed}{" "}
+          <button onClick={onRetry} className="font-medium underline">
+            Try again
+          </button>
+        </span>
+      ) : (
+        <span className="mt-1 text-[11px] text-faint">
+          {timeAgo(m.at)}
+          {m.receipt && ` · ${m.receipt === "read" ? "Read" : "Delivered"}`}
+        </span>
+      )}
     </div>
   );
 }
@@ -240,33 +286,37 @@ function Thread({ id, agents, onBack, onChange }: { id: string; agents: AgentWit
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<"send" | "draft" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [details, setDetails] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const count = convo?.messages.length ?? 0;
   const agent = agents.find((a) => a.id === convo?.agentId);
+  /** Meta wouldn't deliver a reply right now. */
+  const blocked = Boolean(convo && !convo.window.open && !convo.window.late);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [count]);
   useEffect(() => {
-    if (convo?.unread) api(`/api/conversations/${id}`, { method: "POST", json: { action: "read" } }).then(onChange);
+    if (convo?.unread) api(`/api/conversations/${id}`, { method: "POST", json: { action: "read" } }).then(onChange, () => undefined);
   }, [convo?.unread, id, onChange]);
 
   async function act(json: object) {
+    setProblem(null);
     try {
-      const next = await api<Conversation>(`/api/conversations/${id}`, { method: "POST", json });
-      setData({ ...next, contact: convo?.contact ?? null });
+      setData(await api<Chat>(`/api/conversations/${id}`, { method: "POST", json }));
       onChange();
+      return true;
     } catch (e) {
       setProblem(errorText(e));
+      return false;
     }
   }
 
   async function send() {
-    if (!text.trim()) return;
+    if (!text.trim() || busy || blocked) return;
     setBusy("send");
-    setProblem(null);
-    await act({ action: "send", text });
-    setText("");
+    // Keep what they typed when it didn't go through.
+    if (await act({ action: "send", text })) setText("");
     setBusy(null);
   }
 
@@ -282,13 +332,12 @@ function Thread({ id, agents, onBack, onChange }: { id: string; agents: AgentWit
     }
   }
 
-  if (error) return <p className="m-auto text-muted">{error}</p>;
-  if (!convo) return <p className="m-auto text-faint">Loading…</p>;
+  if (!convo) return <p className={cx("m-auto p-8", error ? "text-muted" : "text-faint")}>{error ?? "Loading…"}</p>;
 
   return (
     <>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-[60px] shrink-0 items-center gap-3 border-b border-line px-4">
+        <header className="flex h-[60px] shrink-0 items-center gap-2 border-b border-line px-3 sm:gap-3 sm:px-4">
           <button onClick={onBack} className="-ml-1 rounded-md p-1 text-muted hover:bg-hover md:hidden" aria-label="Back to chats">
             <Icon d="M15 18l-6-6 6-6" />
           </button>
@@ -299,7 +348,7 @@ function Thread({ id, agents, onBack, onChange }: { id: string; agents: AgentWit
           <div className="ml-auto flex items-center gap-2">
             {convo.status === "needs_you" && (
               <Button variant="secondary" size="sm" onClick={() => act({ action: "status", status: "agent" })} disabled={!agent}>
-                Hand back to {agent?.name ?? "agent"}
+                Hand back<span className="hidden sm:inline">to {agent?.name ?? "agent"}</span>
               </Button>
             )}
             {convo.status === "agent" && (
@@ -311,25 +360,36 @@ function Thread({ id, agents, onBack, onChange }: { id: string; agents: AgentWit
               <Icon d={convo.status === "done" ? "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" : "M5 12l5 5L20 7"} size={14} />
               {convo.status === "done" ? "Reopen" : "Done"}
             </Button>
+            <Button variant="ghost" size="sm" className="px-1.5 xl:hidden" onClick={() => setDetails(true)} aria-label="Contact, agent and notes" title="Contact, agent and notes">
+              <Icon d="M20 21a8 8 0 0 0-16 0M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10z" size={16} />
+            </Button>
           </div>
         </header>
 
-        {convo.status === "needs_you" && (
-          <div className="flex items-center gap-2 border-b border-line bg-danger-soft px-4 py-2 text-[13px] text-danger">
-            <span className="h-1.5 w-1.5 rounded-full bg-danger" />
-            This chat needs you. {agent ? `${agent.name} is paused here.` : "No agent is assigned."}
-          </div>
-        )}
+        {convo.status === "needs_you" &&
+          (convo.messages.findLast((m) => m.author !== "system")?.author === "you" ? (
+            <p className="border-b border-line bg-panel px-4 py-2 text-[13px] text-muted">You&apos;re answering this chat. {agent && `${agent.name} stays quiet until you hand it back.`}</p>
+          ) : (
+            <p className="flex items-center gap-2 border-b border-line bg-danger-soft px-4 py-2 text-[13px] text-danger">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger" />
+              This chat needs you. {agent ? `${agent.name} is paused here.` : "No agent is assigned."}
+            </p>
+          ))}
 
         <div className="min-h-0 flex-1 space-y-4 overflow-auto px-4 py-6 md:px-10">
           {convo.messages.map((m) => (
-            <Bubble key={m.id} m={m} agent={m.agentId ? agents.find((a) => a.id === m.agentId) : undefined} />
+            <Bubble key={m.id} m={m} agent={m.agentId ? agents.find((a) => a.id === m.agentId) : undefined} onRetry={() => act({ action: "retry", messageId: m.id })} />
           ))}
           <div ref={endRef} />
         </div>
 
         <footer className="shrink-0 p-3 md:px-6 md:pb-5">
-          {problem && <p className="mb-2 text-[13px] text-danger">{problem}</p>}
+          {problem && (
+            <p role="alert" className="mb-2 text-[13px] text-danger">
+              {problem}
+            </p>
+          )}
+          <WindowNote w={convo.window} />
           <div className="rounded-xl border border-line-strong bg-bg focus-within:border-text">
             <textarea
               value={text}
@@ -351,31 +411,46 @@ function Thread({ id, agents, onBack, onChange }: { id: string; agents: AgentWit
                 {busy === "draft" ? "Writing…" : `Draft with ${agent?.name ?? "AI"}`}
               </Button>
               <span className="ml-auto hidden text-xs text-faint sm:block">Enter to send</span>
-              <Button size="sm" onClick={send} disabled={busy !== null || !text.trim()}>
-                Send
+              <Button size="sm" onClick={send} disabled={busy !== null || !text.trim() || blocked}>
+                {busy === "send" ? "Sending…" : "Send"}
               </Button>
             </div>
           </div>
         </footer>
       </div>
 
-      <LeadPanel convo={convo} agents={agents} act={act} onContactSaved={refresh} />
+      <aside className="hidden w-[288px] shrink-0 overflow-auto border-l border-line bg-panel p-5 xl:block">
+        <LeadPanel convo={convo} agents={agents} act={act} onContactSaved={refresh} />
+      </aside>
+      {details && (
+        <Drawer title="Details" onClose={() => setDetails(false)}>
+          <LeadPanel convo={convo} agents={agents} act={act} onContactSaved={refresh} />
+        </Drawer>
+      )}
     </>
   );
 }
 
-function LeadPanel({ convo, agents, act, onContactSaved }: { convo: Chat; agents: AgentWithStats[]; act: (json: object) => Promise<void>; onContactSaved: () => void }) {
+/** Meta's reply rules for this chat, said only when they matter. */
+function WindowNote({ w }: { w: Chat["window"] }) {
+  const text = w.comment ? "They only commented so far, so you can send one private message. You can write more once they answer." : !w.open ? w.why : null;
+  if (!text) return null;
+  return <p className="mb-2 rounded-lg bg-panel px-3 py-2 text-[13px] text-warn">{text}</p>;
+}
+
+/** Contact, agent, stage and notes: beside the chat on wide screens, in a drawer on small ones. */
+function LeadPanel({ convo, agents, act, onContactSaved }: { convo: Chat; agents: AgentWithStats[]; act: (json: object) => Promise<boolean>; onContactSaved: () => void }) {
   const [notes, setNotes] = useState(convo.notes);
   const [editing, setEditing] = useState(false);
   const shownNotes = editing ? notes : convo.notes;
 
   return (
-    <aside className="hidden w-[288px] shrink-0 overflow-auto border-l border-line bg-panel p-5 xl:block">
+    <div>
       <div className="flex items-center gap-3">
         <PersonAvatar name={convo.contact?.name || convo.customer} size={40} />
         <div className="min-w-0">
           <p className="truncate font-semibold">{convo.contact?.name || convo.customer}</p>
-          <p className="text-xs text-muted">First message {timeAgo(convo.createdAt)} ago</p>
+          <p className="text-xs text-muted">First message {timeAgo(convo.createdAt) === "now" ? "just now" : `${timeAgo(convo.createdAt)} ago`}</p>
         </div>
       </div>
 
@@ -434,8 +509,7 @@ function LeadPanel({ convo, agents, act, onContactSaved }: { convo: Chat; agents
           className="bg-bg text-[13px]"
         />
       </div>
-
-    </aside>
+    </div>
   );
 }
 
@@ -443,13 +517,19 @@ function ContactBox({ contact, onSaved }: { contact: Contact; onSaved: () => voi
   const [c, setC] = useState({ email: contact.email, phone: contact.phone, tags: contact.tags.join(", ") });
   const dirty = c.email !== contact.email || c.phone !== contact.phone || c.tags !== contact.tags.join(", ");
   const custom = Object.entries(contact.fields);
+  const [problem, setProblem] = useState<string | null>(null);
 
   async function save() {
-    await api("/api/contacts", {
-      method: "POST",
-      json: { id: contact.id, email: c.email.trim(), phone: c.phone.trim(), tags: c.tags.split(",").map((t) => t.trim()).filter(Boolean) },
-    });
-    onSaved();
+    setProblem(null);
+    try {
+      await api("/api/contacts", {
+        method: "POST",
+        json: { id: contact.id, email: c.email.trim(), phone: c.phone.trim(), tags: c.tags.split(",").map((t) => t.trim()).filter(Boolean) },
+      });
+      onSaved();
+    } catch (e) {
+      setProblem(errorText(e));
+    }
   }
 
   const row = "h-8 w-full rounded-md border border-transparent bg-transparent px-2 text-[13px] hover:border-line focus:border-text focus:bg-bg focus:outline-none";
@@ -476,6 +556,7 @@ function ContactBox({ contact, onSaved }: { contact: Contact; onSaved: () => voi
           ))}
         </dl>
       )}
+      {problem && <p className="mt-2 text-xs text-danger">{problem}</p>}
       {dirty && (
         <Button size="sm" className="mt-2" onClick={save}>
           Save contact

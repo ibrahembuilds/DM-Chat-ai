@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { rememberSite } from "@/lib/booking/server";
 import { invalidJson, readJson } from "@/lib/http";
 import { publicEmail } from "@/lib/email/public";
 import { readDb, updateDb } from "@/lib/store";
@@ -18,6 +19,7 @@ export async function PUT(req: Request) {
   const body = await readJson<Partial<EmailConfig> & { smtp?: Partial<EmailConfig["smtp"]> }>(req);
   if (!body) return invalidJson();
   const view = updateDb((db) => {
+    rememberSite(db, req);
     const e = db.email;
     if (body.provider && PROVIDERS.includes(body.provider)) e.provider = body.provider;
     for (const k of ["fromName", "fromEmail", "replyTo", "address"] as const) {

@@ -23,7 +23,12 @@ export async function POST(req: Request, ctx: Ctx) {
   const body = (await req.json().catch(() => ({}))) as { action?: "cancel" | "move"; start?: string };
   try {
     const view = await transact(async (db) => {
-      const b = db.bookings.find((x) => x.manageToken === token);
+      let b = db.bookings.find((x) => x.manageToken === token);
+      // From an old email or a tab left open: they mean the call as it is now, not the time it was moved from.
+      while (b?.movedTo) {
+        const id = b.movedTo;
+        b = db.bookings.find((x) => x.id === id);
+      }
       if (!b) throw new BookingError("We couldn't find this booking.");
       if (Date.parse(b.start) < Date.now()) throw new BookingError("This call has already started, so it can't be changed here.");
       const port = calendarFor(db, "live");

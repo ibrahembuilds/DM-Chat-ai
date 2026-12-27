@@ -3,7 +3,6 @@ import { BookingError, createBooking } from "@/lib/booking/book";
 import { calendarFor } from "@/lib/booking/calendar";
 import { sendDueEmails } from "@/lib/booking/email";
 import { clientIp, guardBooking, noteBooking } from "@/lib/booking/guard";
-import { rememberSite } from "@/lib/booking/server";
 import { readDb, transact } from "@/lib/store";
 import type { Db } from "@/lib/types";
 
@@ -38,7 +37,6 @@ export async function POST(req: Request, ctx: Ctx) {
       );
       const missing = s.questions.find((q) => q.required && !answers[q.id]);
       if (missing) throw new BookingError(`Please answer: ${missing.label}`);
-      rememberSite(db, req);
       const b = await createBooking(db, calendarFor(db, "live"), {
         start: String(body.start ?? ""),
         name: name.slice(0, 100),

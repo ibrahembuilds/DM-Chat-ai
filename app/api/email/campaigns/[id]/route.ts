@@ -1,3 +1,4 @@
+import { rememberSite } from "@/lib/booking/server";
 import { startCampaign } from "@/lib/email/campaigns";
 import { EmailError, emailReady } from "@/lib/email/send";
 import { invalidJson, readJson } from "@/lib/http";
@@ -18,6 +19,7 @@ export async function POST(req: Request, ctx: Ctx) {
         if (c.status === "sending" || c.status === "scheduled") c.status = "paused";
         return c.status;
       }
+      rememberSite(db, req);
       if (!emailReady(db)) throw new EmailError("Set up email in Settings → Email first.");
       if (body.action === "resume") {
         if (c.status === "paused") c.status = "sending";

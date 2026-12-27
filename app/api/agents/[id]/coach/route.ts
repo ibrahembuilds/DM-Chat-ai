@@ -1,3 +1,4 @@
+import { aiErrorText } from "@/lib/ai/errors";
 import { coachAgent } from "@/lib/ai/coach";
 import { readDb } from "@/lib/store";
 
@@ -11,6 +12,6 @@ export async function POST(_req: Request, ctx: Ctx) {
   try {
     return Response.json(await coachAgent(db, agent));
   } catch (err) {
-    return Response.json({ error: `The coach couldn't run: ${err instanceof Error ? err.message : String(err)}` }, { status: 502 });
+    return Response.json({ error: `The coach couldn't run: ${aiErrorText(err)}` }, { status: 502 });
   }
 }

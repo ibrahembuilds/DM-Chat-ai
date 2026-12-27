@@ -12,6 +12,14 @@ const TONE = {
 
 const LANGUAGE_NAME: Record<string, string> = { en: "English", ar: "Arabic", zh: "Chinese", ja: "Japanese", th: "Thai", es: "Spanish", fr: "French", de: "German" };
 
+/** "Sunday, 27 December 2026, 09:45", so "tomorrow" and "next Tuesday" mean the right day. */
+const today = (timeZone: string, now: Date) =>
+  new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(now);
+
+/** "Mon 28 Dec, 09:00" and "Mon 28 Dec, 16:00" → "Mon 28 Dec, 09:00 or 16:00". */
+const byDay = (times: string[]) =>
+  [...Map.groupBy(times, (t) => t.slice(0, -7))].map(([day, list]) => `${day}, ${list.map((t) => t.slice(-5)).join(" or ")}`).join("; ");
+
 /**
  * The full system prompt for one agent in one conversation. Edit this to change how every agent behaves.
  * `passages` come from the knowledge library; `languages` are the languages of the library this agent may use.
@@ -24,6 +32,7 @@ export function buildInstructions(
   contact?: Contact,
   passages: Passage[] = [],
   languages: string[] = [],
+  { now = new Date(), times }: { now?: Date; /** The next free times for a call, read from the calendar just now. */ times?: string[] } = {},
 ) {
   const hasLibrary = languages.length > 0 || passages.length > 0;
   const lastCustomer = [...convo.messages].reverse().find((m) => m.author === "customer")?.text ?? "";
@@ -38,6 +47,7 @@ export function buildInstructions(
   return [
     `You are ${agent.name}, the ${role.label} for ${settings.businessName || "this business"}.`,
     `You are replying to a customer's DMs on ${CHANNEL_LABEL[convo.channel]}.`,
+    `Today is ${today(settings.booking.timeZone, now)} (${settings.booking.timeZone}).`,
     agent.goal && `Your goal: ${agent.goal}`,
     "",
     "## How you work",
@@ -49,6 +59,8 @@ export function buildInstructions(
     "- Ask at most one question per message.",
     "- Always reply in the same language the customer writes in.",
     "- Only state facts found in the business info or your knowledge below. Never invent prices, policies, discounts or links.",
+    "- You only see text. For [Photo], [Video] or [Voice message], say you can't open it here and ask them to describe it in words.",
+    mode === "reply" && "- If someone asks whether you're a bot or an AI, say yes, you're an AI assistant, and offer to get a person.",
     mode === "reply"
       ? "- If you can't help, the customer asks for a person, or they are upset, call handoff_to_human and tell them a teammate will reply here."
       : "- You are writing a DRAFT for a human teammate to review and send. Do not mention being an AI.",
@@ -59,17 +71,28 @@ export function buildInstructions(
     known && `Contact details on file: ${known}. Don't ask for these again.`,
     mode === "reply" && "When you learn something important or the stage changes, call update_lead.",
     agent.link && `\n${role.linkLabel}: ${agent.link}`,
-    ...(settings.booking.enabled && mode === "reply"
-      ? [
-          "",
-          "## Booking calls",
-          `You can book a ${settings.booking.title} yourself, on the business's calendar (${settings.booking.timeZone}).`,
-          "- When the lead is ready for a call, call find_times. The customer sees the times as buttons, so just say a few words about them.",
-          "- When they pick a time, make sure you have their email (ask if not), then call book_time with the time exactly as offered.",
-          "- Never make up times. If none fit, call find_times with the day they want.",
-          `- Stage "Call booked" is set for you when book_time succeeds.`,
-        ]
-      : []),
+    ...(mode !== "reply"
+      ? []
+      : settings.booking.enabled
+        ? [
+            "",
+            "## Booking calls",
+            `You can book a ${settings.booking.title} yourself, on the business's calendar (${settings.booking.timeZone}).`,
+            times?.length ? `Free times on the next open days: ${byDay(times)}.` : "Call find_times to see which times are free.",
+            "- When the customer asks for a call, an appointment or free times, offer these times in your next message. This comes before the steps above: don't ask your questions first.",
+            "- These times, and the ones find_times gives you, are the only real ones. Never suggest another day or time.",
+            "- For more times on a day, or a day that isn't listed, call find_times with that day.",
+            "- When they pick a time, make sure you have their email (ask if not), then call book_time with the time exactly as offered.",
+            `- Stage "Call booked" is set for you when book_time succeeds. A call is only booked once it does.`,
+          ]
+        : [
+            "",
+            "## Calls and appointments",
+            "You have no calendar and can't book anything. Never suggest a day or time, and never say something is booked or that you'll set it up.",
+            agent.role === "setter" && agent.link
+              ? "When they want a call, give them the booking link above, so they can pick a time themselves."
+              : "When they want a call or an appointment, call handoff_to_human and tell them a teammate will arrange the time here.",
+          ]),
     "",
     "## Business info",
     settings.businessInfo || "(none provided)",

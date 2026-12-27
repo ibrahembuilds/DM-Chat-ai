@@ -24,6 +24,16 @@ export async function readJson<T>(req: Request): Promise<T | null> {
 
 export const invalidJson = () => Response.json({ error: "That request wasn't valid. Reload the page and try again." }, { status: 400 });
 
+/** An address only this computer or network can open, like http://localhost:3000. Customers can't follow links to it. */
+export function isLocalAddress(address: string) {
+  try {
+    const host = new URL(address).hostname.replace(/^\[|\]$/g, "");
+    return /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.0\.0\.0$|::1$|f[cd][0-9a-f]{2}:)/i.test(host) || /\.(local|localhost|internal)$/i.test(host);
+  } catch {
+    return true;
+  }
+}
+
 /**
  * The address people reach this app on: DMAICHAT_URL when set, otherwise the request's own address.
  * Behind an https proxy (Caddy, nginx) the app itself is reached over http, so the proxy's

@@ -107,7 +107,7 @@ export function AddSource({ onAdded, onClose }: { onAdded: () => void; onClose: 
             Cancel
           </Button>
           <Button type="submit" disabled={busy}>
-            {busy ? "Adding…" : `Add ${KIND[kind].label.toLowerCase()}`}
+            {busy ? "Adding…" : `Add ${kind === "pdf" ? "PDF" : KIND[kind].label.toLowerCase()}`}
           </Button>
         </div>
       </div>

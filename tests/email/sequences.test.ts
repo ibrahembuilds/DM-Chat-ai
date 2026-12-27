@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST } from "@/app/api/contacts/route";
 import { addTag, emptyContact } from "@/lib/contacts";
 import { processIncoming } from "@/lib/engine";
-import { enroll, newSequence, runSequences } from "@/lib/email/sequences";
+import { enroll, newSequence, runSequences, sequencesDue } from "@/lib/email/sequences";
 import { newStep } from "@/lib/flows";
-import { readDb } from "@/lib/store";
+import { readDb, updateDb } from "@/lib/store";
 import type { Db, Sequence, Step } from "@/lib/types";
 import { useTempDataDir } from "../knowledge/helpers";
 
@@ -56,11 +57,48 @@ describe("sequences", () => {
     expect(seq.enrollments[0].status).toBe("done");
   });
 
+  it("starts when you type the tag in the Contacts screen", async () => {
+    updateDb((d) => {
+      d.contacts = [structuredClone(ann())];
+    });
+    const save = (body: object) => POST(new Request("http://x/api/contacts", { method: "POST", body: JSON.stringify(body) }));
+    await save({ id: "a", tags: ["Lead"] });
+    const first = readDb().contacts[0].tagsAddedAt?.lead;
+    expect(first).toBeTruthy();
+    await save({ id: "a", tags: ["lead", "vip"] });
+    expect(readDb().contacts[0].tagsAddedAt?.lead).toBe(first); // still the first time, so nobody starts twice
+    await save({ name: "New", email: "new@x.com", tags: ["lead"] });
+    expect(readDb().contacts[0].tagsAddedAt?.lead).toBeTruthy();
+    expect((await save({ id: "a", email: "ann@x" })).status).toBe(400);
+  });
+
+  it("goes to each address once, and stops if they unsubscribed as another contact", async () => {
+    db.contacts.push(emptyContact({ id: "a2", name: "Ann again", email: "ANN@x.com", handles: { messenger: "ann2" } }));
+    addTag(ann(), "lead");
+    addTag(db.contacts[1], "lead");
+    await runSequences(db);
+    expect(sent).toEqual(["ann@x.com"]);
+    db.contacts[1].emailStatus = "unsubscribed";
+    await runSequences(db, Date.now() + 3 * 24 * H);
+    expect(sent).toHaveLength(1);
+    expect(seq.enrollments[0]).toMatchObject({ status: "stopped", reason: "Unsubscribed" });
+    expect(sequencesDue(db, Date.now() + 4 * 24 * H)).toBe(false); // nobody left who could join
+  });
+
   it("ignores tags added before the sequence was switched on", async () => {
     addTag(ann(), "lead");
     ann().tagsAddedAt!.lead = new Date(Date.now() - 2 * H).toISOString();
     await runSequences(db, Date.now());
     expect(seq.enrollments).toHaveLength(0);
+  });
+
+  it("stops when they reply as another contact with the same address", async () => {
+    enroll(db, seq, "a", Date.now());
+    db.contacts.push(emptyContact({ id: "a2", name: "Ann", email: "Ann@X.com", handles: { email: "ann@x.com" } }));
+    db.conversations.push({ ...structuredClone(readDb().conversations[0]), contactId: "a2", stage: "new", messages: [{ id: "m", author: "customer", text: "hi!", at: new Date(Date.now() + 1000).toISOString() }] });
+    await runSequences(db, Date.now() + 2 * H);
+    expect(seq.enrollments[0]).toMatchObject({ status: "stopped", reason: "Replied" });
+    expect(sent).toHaveLength(0);
   });
 
   it("stops when they reply or book", async () => {

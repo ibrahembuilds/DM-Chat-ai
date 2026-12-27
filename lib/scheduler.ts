@@ -1,12 +1,16 @@
 import { backupData, backupDue } from "./backup";
 import { dueEmails, sendDueEmails } from "./booking/email";
+import { refreshDue, refreshInstagram } from "./channels/connect";
+import { handleInbound } from "./channels/inbound";
+import { deliverReplies } from "./deliver";
 import { campaignsDue, sendCampaignBatch } from "./email/campaigns";
 import { inboxReady, syncInbox } from "./email/inbox";
 import { runSequences, sequencesDue } from "./email/sequences";
-import { resumeDueFlows } from "./engine";
+import { chatLane, dueFlows, resumeFlow } from "./engine";
 import { readDb, transact } from "./store";
 
-// Runs "Wait / follow up" nodes when their time is up, and sends booking emails (confirmations, reminders).
+// Runs "Wait / follow up" nodes when their time is up, sends booking emails (confirmations, reminders), and
+// handles Instagram, Messenger and WhatsApp messages that were still waiting when the server restarted.
 // Self-hosted (`npm start`): instrumentation.ts starts this loop once per server.
 // Serverless hosting: call GET /api/cron every minute instead (e.g. a Vercel cron job).
 
@@ -28,23 +32,38 @@ export async function tick(): Promise<number> {
       console.error("[backup]", err);
     }
   }
-  const flows = db.conversations.some((c) => c.flow?.resumeAt && Date.parse(c.flow.resumeAt) <= now);
   const emails = dueEmails(db, iso).length > 0;
   // New customer emails, once a minute.
   const inbox = inboxReady(db) && now - (g.__dmaichatInboxAt ?? 0) >= INBOX_EVERY_MS;
   if (inbox) g.__dmaichatInboxAt = now;
   const campaigns = campaignsDue(db, now);
   const sequences = sequencesDue(db, now);
-  if (!flows && !emails && !inbox && !campaigns && !sequences) return 0;
-  return transact(
-    async (db) =>
-      (flows ? await resumeDueFlows(db, now) : 0) +
-      (emails ? await sendDueEmails(db, iso) : 0) +
-      (inbox ? await syncInbox(db).catch((err) => (console.error("[email inbox]", err), 0)) : 0) +
-      (campaigns ? await sendCampaignBatch(db, now) : 0) +
-      (sequences ? await runSequences(db, now) : 0),
+  const tokens = refreshDue(db, now);
+  // Follow-ups and new messages run in their own chat's lane, so they wait for that chat only.
+  const [inbound, ...resumed] = await Promise.all([db.inbound.length ? handleInbound() : 0, ...dueFlows(db, now).map((c) => followUp(c.id, chatLane(c), now))]);
+  const chats = inbound + resumed.filter(Boolean).length;
+  if (!emails && !inbox && !campaigns && !sequences && !tokens) return chats;
+  return (
+    chats +
+    (await transact(
+      async (db) =>
+        (emails ? await sendDueEmails(db, iso) : 0) +
+        (inbox ? await syncInbox(db).catch((err) => (console.error("[email inbox]", err), 0)) : 0) +
+        (campaigns ? await sendCampaignBatch(db, now) : 0) +
+        (sequences ? await runSequences(db, now) : 0) +
+        (tokens ? await refreshInstagram(db, now) : 0),
+    ))
   );
 }
+
+/** Continues one chat after its Wait, and sends what it says. */
+const followUp = (id: string, lane: string, now: number) =>
+  transact(async (db) => {
+    const convo = db.conversations.find((c) => c.id === id);
+    if (!convo || !(await resumeFlow(db, convo, now))) return false;
+    await deliverReplies(db, convo);
+    return true;
+  }, lane).catch((err) => (console.error("[follow-up]", err), false));
 
 export function startScheduler() {
   const g = globalThis as unknown as { __dmaichatTimer?: ReturnType<typeof setInterval> };

@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { rememberSite } from "@/lib/booking/server";
 import { newSequence } from "@/lib/email/sequences";
 import { cachedJson, invalidJson, readJson } from "@/lib/http";
 import { readDb, updateDb } from "@/lib/store";
@@ -49,6 +50,7 @@ export async function POST(req: Request) {
     const steps = cleanSteps(body.steps, db);
     if (steps) s.steps = steps;
     if (typeof body.enabled === "boolean") {
+      if (body.enabled) rememberSite(db, req);
       if (body.enabled && !s.enabled) s.activeSince = new Date().toISOString();
       s.enabled = body.enabled;
     }

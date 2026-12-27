@@ -1,8 +1,8 @@
-import { generateText, Output } from "ai";
 import { z } from "zod";
 import { autoLayout, CONDITION_LABEL, graphFromSteps, newStep, STEP_META, STEP_ORDER } from "../flows";
 import type { Agent, Automation, ConditionCheck, Db, FlowEdge, Stage, Step, Trigger } from "../types";
 import { STAGES, TRIGGER_LABEL } from "../types";
+import { generateJson } from "./json";
 import { languageModel } from "./providers";
 
 // "Build with AI": the user describes an automation in plain words and gets back ready-to-save flows.
@@ -96,7 +96,7 @@ function toStep(n: AiNode, agents: Agent[]): Step {
     case "agent":
       return { ...base, agentId: agents.find((a) => a.name.toLowerCase() === n.agentName?.toLowerCase())?.id ?? null, replyNow: n.replyNow ?? false };
     case "wait":
-      return { ...base, amount: n.amount ?? 1, unit: n.unit ?? "days", cancelOnReply: n.cancelOnReply ?? true };
+      return { ...base, amount: n.amount ?? base.amount, unit: n.unit ?? (n.amount ? "days" : base.unit), cancelOnReply: n.cancelOnReply ?? true };
     case "webhook":
       return { ...base, url: n.url ?? "" };
     case "human":
@@ -156,11 +156,13 @@ function toGraph(a: z.infer<typeof AutomationSchema>, agents: Agent[]): DraftAut
 
 function pickModel(db: Db) {
   const { providerId, model } = db.settings.assistant;
-  const p = db.providers.find((x) => x.id === providerId);
+  // "My own agent" answers chats only; building needs a real model.
+  const models = db.providers.filter((x) => x.kind !== "webhook");
+  const p = models.find((x) => x.id === providerId);
   if (p && model) return languageModel(p, model);
   // Fall back to the first agent that is connected to a real model.
   for (const a of db.agents) {
-    const ap = db.providers.find((x) => x.id === a.providerId);
+    const ap = models.find((x) => x.id === a.providerId);
     if (ap && a.model) return languageModel(ap, a.model);
   }
   return null;
@@ -171,16 +173,19 @@ export async function buildAutomations(db: Db, turns: BuilderTurn[]): Promise<Bu
   if (!model) return demoBuild(db, turns);
 
   const steps = STEP_ORDER.map((t) => `- ${t}: ${STEP_META[t].blurb}${STEP_META[t].ends ? " Ends the automation." : ""}`).join("\n");
-  const { output } = await generateText({
+  const output = await generateJson({
     model,
-    output: Output.object({ schema: BuilderSchema }),
+    schema: BuilderSchema,
     instructions: [
       `You build DM automations for ${db.settings.businessName || "a business"} in a tool similar to ManyChat.`,
       "An automation is a graph: a trigger, optional keywords, and nodes connected by paths. Use 'choice' to let the customer pick a path with buttons, and 'condition' to branch on what we know.",
       `Triggers: ${TRIGGERS.map((t) => `${t} (${TRIGGER_LABEL[t]})`).join(", ")}.`,
       `Node types:\n${steps}`,
       `Condition checks: ${CHECKS.map((c) => `${c} (${CONDITION_LABEL[c]})`).join(", ")}.`,
-      "Use 'wait' with cancelOnReply=true for follow-ups (e.g. nudge after 1 day if no reply). Use 'webhook' only for Zapier, Make, n8n or a CRM.",
+      "Use 'wait' with cancelOnReply=true for follow-ups (e.g. nudge after 20 hours if no reply). Instagram, Messenger and WhatsApp only deliver messages within 24 hours of the customer's last one, so keep waits before a message under 24 hours in total; if the user wants a longer wait there, tell them and use 20 hours, or an 'ask' for the email plus a 'sequence'.",
+      "After a comment, only one private message can be sent until the person answers. So start comment automations with ONE message that ends in a question ('ask' or 'choice'), and never put a 'wait' before the first answer.",
+      "Button labels are at most 20 characters. Messages may use {name}, {first name} and any saved answer like {goal}.",
+      "Use 'webhook' only for Zapier, Make, n8n or a CRM.",
       "Google steps (the owner's own Google account): 'gmail' emails the contact or the owner; 'sheet' logs the contact in a Google Sheet (set only its title; the owner creates the sheet with one click); 'book' offers free calendar times as buttons and books the call (paths: bookedNext and otherNext); 'event' puts a reminder on the owner's calendar after amount+unit. Ask for the email before a 'gmail' to the contact.",
       "Rules: 'ask' and 'choice' pause until the customer answers. 'agent' and 'human' end a path. Every path should end in an agent, a human, or a final message. Keep it to 12 nodes or fewer.",
       "Write messages in a warm DM style with an emoji at most. Use links only if the user gave them or they appear in the business info.",
@@ -257,8 +262,8 @@ function demoBuild(db: Db, turns: BuilderTurn[]): BuilderResult {
   // "follow up after 2 days if they don't reply"
   if (/follow[- ]?up|(don'?t|do not|doesn'?t|no) reply|go(es)? quiet|nudge/.test(lower)) {
     const m = lower.match(/(\d+)\s*(minute|hour|day)s?/);
-    const unit = m ? (`${m[2]}s` as "minutes" | "hours" | "days") : "days";
-    steps.push({ ...(newStep("wait") as Extract<Step, { type: "wait" }>), amount: m ? Number(m[1]) : 1, unit, cancelOnReply: true });
+    const unit = m ? (`${m[2]}s` as "minutes" | "hours" | "days") : "hours";
+    steps.push({ ...(newStep("wait") as Extract<Step, { type: "wait" }>), amount: m ? Number(m[1]) : 20, unit, cancelOnReply: true });
     steps.push({ ...(newStep("message") as Extract<Step, { type: "message" }>), text: "Hey! Just checking in. Any questions I can help with? 😊" });
   }
 

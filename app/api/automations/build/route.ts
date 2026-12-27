@@ -1,3 +1,4 @@
+import { aiErrorText } from "@/lib/ai/errors";
 import { buildAutomations, type BuilderTurn } from "@/lib/ai/builder";
 import { readDb } from "@/lib/store";
 import { invalidJson, readJson } from "@/lib/http";
@@ -13,6 +14,6 @@ export async function POST(req: Request) {
   try {
     return Response.json(await buildAutomations(readDb(), turns.slice(-12)));
   } catch (err) {
-    return Response.json({ error: `The builder couldn't finish: ${err instanceof Error ? err.message : String(err)}` }, { status: 502 });
+    return Response.json({ error: `The builder couldn't finish: ${aiErrorText(err)}` }, { status: 502 });
   }
 }
