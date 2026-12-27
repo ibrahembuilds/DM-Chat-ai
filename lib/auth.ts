@@ -37,6 +37,17 @@ function sessionKey(): string | null {
   return read()?.sessionKey ?? null;
 }
 
+let print: { key: string; value: string } | undefined;
+/**
+ * Changes with the password: connections made under an old password stop working, like logins do (lib/mcp/access.ts).
+ * It's stored next to those connections, so it's slow to compute on purpose: nobody can guess the password from it.
+ */
+export function passwordPrint() {
+  const key = sessionKey() ?? "none";
+  if (print?.key !== key) print = { key, value: hash(key, "dmai-mcp") };
+  return print.value;
+}
+
 export const passwordEnabled = () => Boolean(process.env.DMAICHAT_PASSWORD || read());
 export const passwordFromEnv = () => Boolean(process.env.DMAICHAT_PASSWORD);
 
@@ -86,9 +97,15 @@ export const passwordRequired = () => ["1", "true"].includes(process.env.DMAICHA
 export const SESSION_COOKIE = "dmai_session";
 export const SESSION_MAX_AGE = SESSION_DAYS * 24 * 60 * 60;
 
-/** Paths customers (or Google, Meta, or a cron job) use, which never ask for the password. */
+/**
+ * Paths customers (or Google, Meta, or a cron job) use, which never ask for the password. Claude, ChatGPT and other
+ * apps reach /mcp and its sign-in addresses here too: /mcp checks their token itself, and nobody gets a token without
+ * the owner pressing Allow on /oauth/authorize, which does need the password.
+ */
 export function isPublicPath(p: string) {
   return (
+    /^\/(mcp|oauth\/register|oauth\/token)\/?$/.test(p) ||
+    /^\/\.well-known\/oauth-(protected-resource|authorization-server)(\/|$)/.test(p) ||
     /^\/(_next|favicon|logo\.svg|w(\/|$)|widget\.js|book(\/|$)|u\/|login(\/|$)|locked(\/|$))/.test(p) ||
     /^\/api\/(widget|webhooks\/|book\/|u\/|t\/|login|cron|health)/.test(p)
   );

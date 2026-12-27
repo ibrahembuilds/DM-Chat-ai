@@ -17,6 +17,7 @@
     "@ai-sdk/mcp": "^2.0.122",
     "@ai-sdk/openai": "^4.0.124",
     "@ai-sdk/openai-compatible": "^3.0.95",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@xyflow/react": "^13.0.3",
     "ai": "^7.0.182",
     "lucide-react": "^1.80.0",
@@ -30,6 +31,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^24.19.4",
     "@types/nodemailer": "^8.0.2",

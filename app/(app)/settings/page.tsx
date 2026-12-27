@@ -6,6 +6,7 @@ import { AiSettings } from "@/components/ai/connect-ai";
 import { BookingSettingsCard } from "@/components/booking/booking-settings";
 import { GoogleSettings } from "@/components/booking/google-settings";
 import { EmailSettings } from "@/components/email/email-settings";
+import { ConnectAgents } from "@/components/mcp/connect-agents";
 import { SecuritySettings } from "@/components/security-settings";
 import { Button, Card, Field, Input, PageHeader, Switch, Textarea } from "@/components/ui";
 import { api, errorText, useHashScroll } from "@/lib/client";
@@ -16,6 +17,7 @@ const SECTIONS = [
   { id: "ai", label: "Your AI" },
   { id: "business", label: "Business info" },
   { id: "autopilot", label: "Autopilot" },
+  { id: "agents-access", label: "Claude & ChatGPT" },
   { id: "google", label: "Google" },
   { id: "email", label: "Email" },
   { id: "booking", label: "Booking" },
@@ -44,6 +46,7 @@ export default function SettingsPage() {
             <AiSettings />
           </div>
           <Business />
+          <ConnectAgents />
           <GoogleSettings />
           <EmailSettings />
           <BookingSettingsCard />
