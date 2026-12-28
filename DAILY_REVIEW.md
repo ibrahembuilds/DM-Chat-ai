@@ -2,6 +2,15 @@
 
 GitHub activity for [ibrahembuilds/DM-Chat-ai](https://github.com/ibrahembuilds/DM-Chat-ai). Daily check at 20:00 Malaysia time (UTC+8).
 
+## 2026-12-28 — 20:00 MYT
+
+Reporting window from Dec 27 at 20:00 to Dec 28 at 20:00 MYT.
+
+- **Commits on `main`** — 0 non-report commits. No code changes landed during the window.
+- **Latest non-report commit** — Dec 27, 2026 at 19:00 MYT, before this window. Merged integrations for Instagram, Messenger, WhatsApp, and custom agents, plus automation fixes. [Commit `355d10b`](https://github.com/ibrahembuilds/DM-Chat-ai/commit/355d10be8d30ab733eccc54e8f309427e1bc22eb) · [PR #6](https://github.com/ibrahembuilds/DM-Chat-ai/pull/6)
+- **Issues and pull requests** — 0 open issues and 0 open pull requests. PR #7 proposed connecting Instagram through Composio and operating the app from Claude or ChatGPT. It opened and closed without merging on Dec 27. No PRs merged during the window. [PR #7](https://github.com/ibrahembuilds/DM-Chat-ai/pull/7)
+- **CI** — GitHub Actions passed typechecking, linting, tests, and the build for the latest non-report commit. [CI run](https://github.com/ibrahembuilds/DM-Chat-ai/actions/runs/52098564469)
+
 ## 2026-12-26 — 20:00 MYT
 
 Reporting window from Dec 25 at 20:00 to Dec 26 at 20:00 MYT.
